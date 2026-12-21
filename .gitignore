@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.venv/
+*.img
+*.img.gz
+*.img.xz
+*.qcow2
+*.pem
+*.nzb
+release-assets/

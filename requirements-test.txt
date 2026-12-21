@@ -1,0 +1,4 @@
+-r requirements.txt
+# The HDR fixture writes color_primaries and color_trc on VideoFrame.
+av>=19.1,<20
+numpy>=1.26,<3
