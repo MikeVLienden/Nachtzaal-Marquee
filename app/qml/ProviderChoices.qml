@@ -32,6 +32,8 @@ Row {
                     anchors.centerIn: parent
                     width: 82; height: 82
                     source: tile.index === 0 ? "AddPlex.svg" : "AddJellyfin.svg"
+                    // Keep the 82-unit layout; rasterize the marks for a 4K canvas.
+                    sourceSize: Qt.size(256, 256)
                     fillMode: Image.PreserveAspectFit
                 }
                 Rectangle {

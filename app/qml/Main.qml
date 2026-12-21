@@ -752,6 +752,10 @@ Window {
        anchors.fill:parent
        visible:!hub.connected && !playback && ["home","grid","search"].includes(mode)
        source:visible ? "WelcomeBackdrop.svg" : ""
+       // Image rasterizes SVGs before the 1600x900 canvas is scaled to the display.
+       // Use two sizes so resizing does not rerender the backdrop on every pixel.
+       sourceSize: canvas.width * canvas.scale * Screen.devicePixelRatio > 1920
+                   ? Qt.size(3840, 2160) : Qt.size(1920, 1080)
        fillMode:Image.PreserveAspectCrop
    }
    Image { anchors.fill:parent;visible:(mode==="home"||mode==="detail")&&!showMarqueePlayer;source:visible?(homeHero.backdrop||""):"";asynchronous:true;cache:true;sourceSize.width:1920;fillMode:Image.PreserveAspectCrop;opacity:0.79;onStatusChanged:if(status===Image.Ready)keepArt(source.toString(),1920,implicitWidth,implicitHeight) }

@@ -39,6 +39,17 @@ with tempfile.TemporaryDirectory() as work:
         assert right.value()>30 and right.value()>left.value()+10,(left.name(),right.name())
         for name in ['plexMark','jellyfinMark']:
             mark=button(name);assert mark.width()==82 and mark.height()==82 and mark.implicitWidth()>0
+        assert (backdrop.implicitWidth(), backdrop.implicitHeight()) == (1920,1080)
+        w.resize(3840,2160);tick()
+        assert (backdrop.implicitWidth(), backdrop.implicitHeight()) == (3840,2160)
+        frame4k=w.grabWindow()
+        assert (frame4k.width(), frame4k.height()) == (3840,2160)
+        for name in ('plexMark','jellyfinMark'):
+            mark=button(name)
+            assert (mark.implicitWidth(), mark.implicitHeight()) == (256,256), name
+            assert (mark.width(), mark.height()) == (82,82), name
+        w.resize(1280,720);tick()
+        assert (backdrop.implicitWidth(), backdrop.implicitHeight()) == (1920,1080)
         for name in ['addPlex','addJellyfin']:
             tile=button(name);assert tile.width()==168 and tile.height()==106
         for tab in (0, 1, 2):
