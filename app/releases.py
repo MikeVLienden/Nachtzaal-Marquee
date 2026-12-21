@@ -12,6 +12,8 @@ import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
 
+from .version import APP_VERSION
+
 ABI = "nachtzaal-app-1"
 ZIP = f"marquee-{ABI}.zip"
 SIG = ZIP + ".sig"
@@ -57,7 +59,7 @@ def configured_repo(trust=TRUST):
         return ""
     return repo if REPO_RE.fullmatch(repo) and (trust / "release.pem").is_file() else ""
 
-def versions(repo, reader=fetch):
+def versions(repo, reader=fetch, *, current_version=APP_VERSION):
     if not REPO_RE.fullmatch(repo):
         raise UpdateError("No update repository configured")
     rows = []
@@ -67,7 +69,8 @@ def versions(repo, reader=fetch):
             raise UpdateError("Invalid GitHub releases response")
         for record in data:
             tag = record.get("tag_name", "")
-            if record.get("draft") or not TAG_RE.fullmatch(tag):
+            if (record.get("draft") or not TAG_RE.fullmatch(tag)
+                    or tag.removeprefix("v") == current_version):
                 continue
             names = {x.get("name") for x in record.get("assets", []) if x.get("state") == "uploaded"}
             if {ZIP, SIG} <= names:
@@ -154,9 +157,11 @@ def save_state(state, store=STORE):
         finally:
             tmp.unlink(missing_ok=True)
 
-def stage(repo, tag, *, store=STORE, trust=TRUST, reader=fetch):
+def stage(repo, tag, *, store=STORE, trust=TRUST, reader=fetch, current_version=APP_VERSION):
     if not REPO_RE.fullmatch(repo) or not TAG_RE.fullmatch(tag):
         raise UpdateError("Invalid release selection")
+    if tag.removeprefix("v") == current_version:
+        raise UpdateError("This Marquee version is already installed")
     store.mkdir(mode=0o700, parents=True, exist_ok=True)
     root = f"https://github.com/{repo}/releases/download/{urllib.parse.quote(tag, safe='')}/"
     with tempfile.TemporaryDirectory(dir=store, prefix=".download-") as tmp:

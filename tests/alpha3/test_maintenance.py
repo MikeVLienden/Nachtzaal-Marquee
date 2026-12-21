@@ -78,9 +78,11 @@ def main():
         def feed(url, limit):
             assert url.startswith("https://api.github.com/repos/owner/repo/releases?")
             return ('[{"tag_name":"v0.4.0","assets":%s},{"tag_name":"v0.4.0-beta.3","prerelease":true,"assets":%s},'
+                    '{"tag_name":"v0.4.0-beta.2","prerelease":true,"assets":%s},'
+                    '{"tag_name":"0.4.0-beta.2","prerelease":true,"assets":%s},'
                     '{"tag_name":"v1.0.0","draft":true,"assets":%s},{"tag_name":"v0.0.5","assets":[]}]'
-                    % (assets, assets, assets)).encode()
-        assert releases.versions(releases.configured_repo(trust), feed) == [
+                    % (assets, assets, assets, assets, assets)).encode()
+        assert releases.versions(releases.configured_repo(trust), feed, current_version="0.4.0-beta.2") == [
             {"tag": "v0.4.0", "beta": False}, {"tag": "v0.4.0-beta.3", "beta": True}]
         assert not releases.trusted_url("https://github.com.evil.example/test")
         assert not releases.trusted_url("http://github.com/test")
@@ -90,7 +92,23 @@ def main():
             def reader(url, limit):
                 assert url.startswith("https://github.com/owner/repo/releases/download/")
                 return parts[1] if url.endswith(".sig") else parts[0]
-            return releases.stage("owner/repo", tag, store=store, trust=trust, reader=reader)
+            return releases.stage("owner/repo", tag, store=store, trust=trust, reader=reader,
+                                  current_version="0.4.0-beta.2")
+
+        def no_download(*args):
+            raise AssertionError("Same-version update reached the network")
+
+        for tag in ("v0.4.0-beta.2", "0.4.0-beta.2"):
+            try:
+                releases.stage("owner/repo", tag, store=store, trust=trust, reader=no_download,
+                               current_version="0.4.0-beta.2")
+            except releases.UpdateError as error:
+                assert "already installed" in str(error)
+            else:
+                raise AssertionError("Same version was staged")
+        assert not store.exists()
+        assert not any(row["tag"] == "v0.4.0-beta.3" for row in
+                       releases.versions("owner/repo", feed, current_version="0.4.0-beta.3"))
 
         package = bundle()
         chosen = stage(package)
