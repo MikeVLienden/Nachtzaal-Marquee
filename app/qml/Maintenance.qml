@@ -47,8 +47,12 @@ Item {
 
     function submitPassword() {
         const value = pass.text
-        if (value.length < 12 || task === "backup" && repeat.text !== value) {
-            warning.text = qsTranslate("Nachtzaal","Gebruik minimaal 12 tekens en controleer de herhaling.")
+        if (!value.length) {
+            warning.text = qsTranslate("Nachtzaal","Vul een wachtwoord in.")
+            return
+        }
+        if (task === "backup" && repeat.text !== value) {
+            warning.text = qsTranslate("Nachtzaal","De wachtwoorden komen niet overeen.")
             return
         }
         secret.clear()
@@ -152,14 +156,14 @@ Item {
                 Text {
                     width: parent.width; color: "#ddd"; font.pixelSize: 22; wrapMode: Text.WordWrap
                     text: screen.task === "backup" ?
-                        qsTranslate("Nachtzaal","Maakt nachtzaal-backup.nzb op NZLOGS en vervangt een eerdere back-up op die partitie. Kopieer het bestand vóór het flashen naar je pc.") :
-                        qsTranslate("Nachtzaal","Zet nachtzaal-backup.nzb op NZLOGS. Herstel vervangt je huidige Marquee-instellingen en koppelingen en herstart Marquee.")
+                        qsTranslate("Nachtzaal","Maakt nachtzaal-backup.nzb op %1 en vervangt een eerdere back-up op die partitie. Kopieer het bestand vóór het flashen naar je pc.").arg(screen.backend.backupPartitionName || "Backup") :
+                        qsTranslate("Nachtzaal","Zet nachtzaal-backup.nzb op %1. Herstel vervangt je huidige Marquee-instellingen en koppelingen en herstart Marquee.").arg(screen.backend.backupPartitionName || "Backup")
                 }
                 TextField {
                     id: pass
                     objectName: "profileBackupPassword"
                     width: parent.width; height: 54
-                    font.pixelSize: 22; echoMode: TextInput.Password; maximumLength: 250
+                    font.pixelSize: 22; echoMode: TextInput.Password
                     inputMethodHints: Qt.ImhHiddenText | Qt.ImhNoPredictiveText | Qt.ImhSensitiveData
                     placeholderText: qsTranslate("Nachtzaal","Wachtwoord")
                     onAccepted: {
@@ -173,7 +177,7 @@ Item {
                     id: repeat
                     objectName: "profileBackupRepeat"
                     visible: screen.task === "backup"; width: parent.width; height: 54
-                    font.pixelSize: 22; echoMode: TextInput.Password; maximumLength: 250
+                    font.pixelSize: 22; echoMode: TextInput.Password
                     inputMethodHints: Qt.ImhHiddenText | Qt.ImhNoPredictiveText | Qt.ImhSensitiveData
                     placeholderText: qsTranslate("Nachtzaal","Herhaal Wachtwoord")
                     onAccepted: screen.submitPassword()

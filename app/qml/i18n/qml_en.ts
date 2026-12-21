@@ -1620,8 +1620,8 @@ This test build runs in WSL. Native Dolby Vision, HDR10+ and HDMI audio passthro
       <translation>Stable Releases</translation>
     </message>
     <message>
-      <source>Gebruik minimaal 12 tekens en controleer de herhaling.</source>
-      <translation>Use at least 12 characters and check that both passwords match.</translation>
+      <source>De wachtwoorden komen niet overeen.</source>
+      <translation>The passwords do not match.</translation>
     </message>
     <message>
       <source>Even wachten…</source>
@@ -1652,12 +1652,12 @@ This test build runs in WSL. Native Dolby Vision, HDR10+ and HDMI audio passthro
       <translation>Downloading and verifying the update…</translation>
     </message>
     <message>
-      <source>Maakt nachtzaal-backup.nzb op NZLOGS en vervangt een eerdere back-up op die partitie. Kopieer het bestand vóór het flashen naar je pc.</source>
-      <translation>Creates nachtzaal-backup.nzb on NZLOGS and replaces any previous backup there. Copy it to your PC before reflashing.</translation>
+      <source>Maakt nachtzaal-backup.nzb op %1 en vervangt een eerdere back-up op die partitie. Kopieer het bestand vóór het flashen naar je pc.</source>
+      <translation>Creates nachtzaal-backup.nzb on %1 and replaces any previous backup there. Copy it to your PC before reflashing.</translation>
     </message>
     <message>
-      <source>Zet nachtzaal-backup.nzb op NZLOGS. Herstel vervangt je huidige Marquee-instellingen en koppelingen en herstart Marquee.</source>
-      <translation>Place nachtzaal-backup.nzb on NZLOGS. Restoring replaces your current Marquee settings and connected accounts, then restarts Marquee.</translation>
+      <source>Zet nachtzaal-backup.nzb op %1. Herstel vervangt je huidige Marquee-instellingen en koppelingen en herstart Marquee.</source>
+      <translation>Place nachtzaal-backup.nzb on %1. Restoring replaces your current Marquee settings and connected accounts, then restarts Marquee.</translation>
     </message>
     <message>
       <source>Herhaal Wachtwoord</source>
@@ -1680,8 +1680,8 @@ This test build runs in WSL. Native Dolby Vision, HDR10+ and HDMI audio passthro
       <translation>Could not restore the configuration.</translation>
     </message>
     <message>
-      <source>Back-up opgeslagen op NZLOGS. Kopieer het bestand naar je pc.</source>
-      <translation>Backup saved to NZLOGS. Copy it to your PC.</translation>
+      <source>Back-up opgeslagen op %1. Kopieer het bestand naar je pc.</source>
+      <translation>Backup saved to %1. Copy it to your PC.</translation>
     </message>
     <message>
       <source>Voor deze image is nog geen GitHub-updaterepo ingesteld.</source>
@@ -1712,24 +1712,28 @@ This test build runs in WSL. Native Dolby Vision, HDR10+ and HDMI audio passthro
       <translation>Incorrect password or invalid backup.</translation>
     </message>
     <message>
-      <source>Gebruik een wachtwoord van minimaal 12 tekens.</source>
-      <translation>Use a password of at least 12 characters.</translation>
+      <source>Dit wachtwoord kan niet worden verwerkt.</source>
+      <translation>This password cannot be processed.</translation>
+    </message>
+    <message>
+      <source>Vul een wachtwoord in.</source>
+      <translation>Enter a password.</translation>
     </message>
     <message>
       <source>De configuratie is te groot voor een back-up.</source>
       <translation>The configuration is too large to back up.</translation>
     </message>
     <message>
-      <source>De NZLOGS-partitie is niet beschikbaar.</source>
-      <translation>The NZLOGS partition is not available.</translation>
+      <source>De partitie %1 is niet beschikbaar.</source>
+      <translation>The %1 partition is not available.</translation>
     </message>
     <message>
       <source>Een configuratiebestand kan niet veilig worden gelezen.</source>
       <translation>A configuration file cannot be read safely.</translation>
     </message>
     <message>
-      <source>Zet nachtzaal-backup.nzb eerst op de NZLOGS-partitie.</source>
-      <translation>Place nachtzaal-backup.nzb on the NZLOGS partition first.</translation>
+      <source>Zet nachtzaal-backup.nzb eerst op de partitie %1.</source>
+      <translation>Place nachtzaal-backup.nzb on the %1 partition first.</translation>
     </message>
     <message>
       <source>De configuratiemap kan niet veilig worden geopend.</source>

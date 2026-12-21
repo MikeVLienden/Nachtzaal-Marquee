@@ -21,12 +21,15 @@ MAGIC = b"Nachtzaal configuration v1\n"
 LIMIT = 512 * 1024
 ROUNDS = 600_000
 LOCATION = Path("/run/nachtzaal-backups")
+LABEL_FILE = Path("/run/nachtzaal-backup-label")
 BAD = "Verkeerd wachtwoord of ongeldige back-up."
 
 def password_bytes(password):
     value = password.encode("utf-8")
-    if len(password) < 12 or len(value) > 1024 or any(c in value for c in (b"\x00", b"\r", b"\n")):
-        raise UserMessage("Gebruik een wachtwoord van minimaal 12 tekens.")
+    if not value:
+        raise UserMessage("Vul een wachtwoord in.")
+    if len(value) > 1023 or any(c in value for c in (b"\x00", b"\r", b"\n")):
+        raise UserMessage("Dit wachtwoord kan niet worden verwerkt.")
     return value
 
 def crypt(data, password, *, decrypt=False):
@@ -74,9 +77,17 @@ def decode(blob, password):
     except (ValueError, TypeError, RecursionError, AttributeError, subprocess.SubprocessError, UserMessage):
         raise UserMessage(BAD) from None
 
+def partition_name():
+    try:
+        label = LABEL_FILE.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        label = "NZLOGS" if LOCATION.is_mount() else "Backup"
+    return "NZLOGS" if label == "NZLOGS" else "Backup"
+
+
 def fat32():
     if not LOCATION.is_mount():
-        raise UserMessage("De NZLOGS-partitie is niet beschikbaar.")
+        raise UserMessage("De partitie %1 is niet beschikbaar.", partition_name())
     return LOCATION / NAME
 
 def snapshot(profile):
@@ -113,7 +124,7 @@ def read(password, *, source=None):
         with source.open("rb") as file:
             blob = file.read(LIMIT + 1)
     except FileNotFoundError:
-        raise UserMessage("Zet nachtzaal-backup.nzb eerst op de NZLOGS-partitie.") from None
+        raise UserMessage("Zet nachtzaal-backup.nzb eerst op de partitie %1.", partition_name()) from None
     return decode(blob, password)
 
 def sync_dir(path):

@@ -4,10 +4,11 @@ import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 from app import profile_backup, releases
 from app.core import load_session, save_session
-from app.i18n import UserMessage
+from app.i18n import UserMessage, message
 
 def main():
     with tempfile.TemporaryDirectory() as work:
@@ -26,6 +27,26 @@ def main():
         artifact = root / profile_backup.NAME
         password = "fictional recovery phrase for tests"
         profile_backup.export(profile, password, output=artifact)
+        for short_password in ("7", "#", "é", " "):
+            short_file = root / "short.nzb"
+            profile_backup.export(profile, short_password, output=short_file)
+            assert profile_backup.read(short_password, source=short_file) == values
+        try:
+            profile_backup.export(profile, "", output=root / "empty.nzb")
+        except UserMessage as error:
+            assert error.source == "Vul een wachtwoord in."
+        else:
+            raise AssertionError("A backup without a password was accepted")
+        label = root / "label"
+        with patch.object(profile_backup, "LABEL_FILE", label), patch.object(Path, "is_mount", return_value=True):
+            assert profile_backup.partition_name() == "NZLOGS"  # app-only update on old OS
+            label.write_text("Backup\n", encoding="ascii")
+            assert profile_backup.partition_name() == "Backup"
+            label.write_text("NZLOGS\n", encoding="ascii")
+            assert profile_backup.partition_name() == "NZLOGS"
+        assert message("en", "De partitie %1 is niet beschikbaar.", "Backup") == "The Backup partition is not available."
+        assert message("nl", "De partitie %1 is niet beschikbaar.", "NZLOGS") == "De partitie NZLOGS is niet beschikbaar."
+
         assert b"fake-secret" not in artifact.read_bytes()
         before = artifact.read_bytes()
         profile_backup.export(profile, password, output=artifact)

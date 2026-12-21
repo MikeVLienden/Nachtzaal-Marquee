@@ -109,6 +109,10 @@ class Backend(QObject):
     def maintenanceAvailable(self):
         return os.environ.get("NACHTZAAL_UI_RESTART") == "1"
 
+    @Property(str, constant=True)
+    def backupPartitionName(self):
+        return profile_backup.partition_name()
+
     @Slot(str,str)
     def maintenanceRun(self, action, argument):
         if not self.maintenanceAvailable or self.maintenanceBusy or action not in ("backup","restore","versions","install"):
@@ -132,7 +136,7 @@ class Backend(QObject):
             if action == "versions":
                 self.releaseChoices = result if not error else []
             if not error and action == "backup":
-                error = self.message("Back-up opgeslagen op NZLOGS. Kopieer het bestand naar je pc.")
+                error = self.message("Back-up opgeslagen op %1. Kopieer het bestand naar je pc.", self.backupPartitionName)
             self.maintenanceDone.emit(action, self.releaseChoices if action == "versions" else [], error)
             if not error and action in ("restore","install"):
                 QCoreApplication.exit(75)
