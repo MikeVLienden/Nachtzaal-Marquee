@@ -116,4 +116,16 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(choose([ch('jellyfin',20),ch('plex',20)],'jellyfin').provider,'jellyfin')
         self.assertEqual(choose([ch('jellyfin',10),ch('plex',40,'h264')],'jellyfin').provider,'jellyfin')
 
+    def test_known_unsupported_codec_is_rejected_and_aliases_share_a_bitrate_lane(self):
+        ident=Identity('movie',{},'Test',None,None,'',0,0,'')
+        def ch(provider,codec,rate,width=3840,height=2160):
+            return Choice(provider,'1',ident,Video(width,height,codec,10,rate,'SDR'),'',())
+        unsupported=ch('plex','mpeg1video',50_000_000)
+        playable=ch('jellyfin','h264',8_000_000,1920,1080)
+        self.assertFalse(unsupported.video.usable())
+        self.assertEqual(choose([unsupported,playable],'plex'),playable)
+        self.assertTrue(ch('plex','',1).video.usable())
+        self.assertEqual(choose([ch('plex','hevc',40_000_000),ch('jellyfin','h265',10_000_000)],
+                                'jellyfin').provider,'plex')
+
 if __name__=='__main__':unittest.main()

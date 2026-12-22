@@ -41,6 +41,15 @@ def main():
             else:
                 raise AssertionError("Invalid backup accepted")
             assert load_session(profile / "plex.json") == values["plex.json"]
+        invalid_values = dict(values)
+        invalid_values["session.json"] = {
+            "server": "https://jellyfin.example", "uid": [], "token": ["not-a-token"]}
+        try:
+            profile_backup.decode(profile_backup.encode(invalid_values, password), password)
+        except UserMessage:
+            pass
+        else:
+            raise AssertionError("Schema-invalid account backup accepted")
         save_session(profile / "preferences.json", {"interfaceLanguage": "en"})
         (profile / "plex.json").unlink()
         restored = profile_backup.read(password, source=artifact)

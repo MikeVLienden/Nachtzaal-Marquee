@@ -18,7 +18,8 @@ MAX_WIDTH = 4096
 MAX_HEIGHT = 2160
 METADATA_TIMEOUT = 5
 OPTIONAL_BUDGET = 8
-DIRECT_CODECS = frozenset(('hevc','av1','vp9','h264','h265','mpeg4','mpeg2video','vc1','vp8','mpeg2','avc','avc1','hvc1'))
+DIRECT_CODECS = frozenset(('hevc','av1','vp9','h264','mpeg4','mpeg2video','vc1','vp8'))
+CODEC_ALIASES = {'h265':'hevc','hvc1':'hevc','avc':'h264','avc1':'h264','mpeg2':'mpeg2video'}
 PROVIDERS = frozenset(('imdb','tmdb','tvdb'))
 
 
@@ -35,6 +36,11 @@ def integer(value, *fallbacks):
 
 def truth(value):
     return str(value).strip().lower() in ('true','1','yes')
+
+
+def video_codec(value):
+    codec = str(value or '').strip().lower()
+    return CODEC_ALIASES.get(codec, codec)
 
 
 def identities(values):
@@ -128,15 +134,18 @@ class Video:
     dv_only: bool = False
 
     def usable(self):
-        # Keep support for older servers that omit metadata, but never prefer an unproven 8K or DV-only file.
-        return not self.dv_only and self.width <= MAX_WIDTH and self.height <= MAX_HEIGHT
+        # Keep support for older servers that omit codec metadata. When the
+        # server does name a codec, never select one outside the direct-play set.
+        codec = video_codec(self.codec)
+        return (not self.dv_only and self.width <= MAX_WIDTH and self.height <= MAX_HEIGHT
+                and (not codec or codec in DIRECT_CODECS))
 
     def rank(self):
         pixels = self.width*self.height
         # 3840x1600 and 1920x800 are wide 4K and 1080p respectively, not lower resolution tiers.
         res = 4 if self.width >= 3600 or self.height >= 2000 else (3 if self.width >= 2500 or self.height >= 1350 else
               2 if self.width >= 1800 or self.height >= 1000 else (1 if pixels else 0))
-        codec = {'h265':'hevc','hvc1':'hevc','avc':'h264','avc1':'h264'}.get(self.codec,self.codec)
+        codec = video_codec(self.codec)
         # Bitrate is only a final tie-break for the same codec, not a way to compare codecs.
         return (res, int(codec in DIRECT_CODECS), {'HDR10+':3,'HDR10':3,'HLG':2}.get(self.hdr,0), pixels, self.depth)
 
@@ -209,7 +218,7 @@ def choose(choices, prefer, *, preferred_source='auto'):
     best_by_codec = {}
     # Different codecs get independent lanes instead of treating equal bits as equal quality.
     for c in tied:
-        key=c.video.codec
+        key=video_codec(c.video.codec)
         old=best_by_codec.get(key)
         if old is None or (c.video.bitrate,c.provider==prefer) > (old.video.bitrate,old.provider==prefer):
             best_by_codec[key]=c
