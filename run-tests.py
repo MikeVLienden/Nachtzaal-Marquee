@@ -90,9 +90,15 @@ def fixtures(directory, ffmpeg):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--no-media', action='store_true', help='explicitly skip media regression tests')
+    media_options = parser.add_mutually_exclusive_group()
+    media_options.add_argument('--no-media', action='store_true', help='explicitly skip media regression tests')
+    media_options.add_argument(
+        '--demo-dir', type=Path, help='also validate the optional real demo clips in this directory'
+    )
     args = parser.parse_args()
     ffmpeg = shutil.which('ffmpeg')
+    if args.demo_dir is not None and not (args.demo_dir.is_dir() and ffmpeg and shutil.which('ffprobe')):
+        parser.error('--demo-dir requires an existing directory and ffmpeg/ffprobe on PATH')
     if importlib.util.find_spec('PySide6') is None:
         parser.error('install Python dependencies: python3 -m pip install -r requirements.txt')
     if not args.no_media and (
@@ -153,6 +159,34 @@ def main():
                     break
             else:
                 passed += 1
+        demo_name = 'tests/demo_regression.py'
+        if args.demo_dir is None:
+            print(f'SKIP {demo_name} (--demo-dir not supplied)', flush=True)
+            skipped += 1
+        else:
+            print(f'RUN  {demo_name}', flush=True)
+            demo_env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE='1')
+            demo_env.pop('PYTHONOPTIMIZE', None)
+            try:
+                result = subprocess.run(
+                    [sys.executable, str(ROOT / demo_name), str(args.demo_dir.resolve())],
+                    cwd=ROOT,
+                    env=demo_env,
+                    timeout=150,
+                    check=False,
+                )
+            except subprocess.SubprocessError:
+                print(f'FAIL {demo_name}: timeout', flush=True)
+                failures.append(demo_name)
+            except OSError:
+                print(f'FAIL {demo_name}: could not start', flush=True)
+                failures.append(demo_name)
+            else:
+                if result.returncode:
+                    print(f'FAIL {demo_name}: exit {result.returncode}', flush=True)
+                    failures.append(demo_name)
+                else:
+                    passed += 1
     print(f'Suites: {passed} passed, {len(failures)} failed, {skipped} skipped.', flush=True)
     for name in failures:
         print(f'  {name}')

@@ -82,6 +82,7 @@ class Backend(QObject):
         self.previews = LatestPreview()
         self.cadence = PlayerCadence(self, allow_display, self._unstable_hdmi)
         self.sourceCadence = ('', 0)
+        self.native_dolby_vision = False
         self.pendingLaunch = None
         self.sdrOutput = PlanarOutput(self)
         self.sdrSource = ('', False)
@@ -1275,6 +1276,7 @@ class Backend(QObject):
         relays = dict(self.relays)
         preference = self.cataloguePreference
         preferred_source = self.preferred
+        native_dolby_vision = self.native_dolby_vision
         if not (src in catalogs and id.startswith(('p_', 'j_'))):
             self.failed.emit('play', self.message('De gekozen bron is niet beschikbaar.'))
             return
@@ -1290,6 +1292,7 @@ class Backend(QObject):
                 hints,
                 original_only=bool(key) or getattr(self, 'hdr_source_preview', False),
                 preferred_source=preferred_source,
+                native_dolby_vision=native_dolby_vision,
             )
 
         def ok(v):
@@ -1352,7 +1355,7 @@ class Backend(QObject):
             self.sub = Track([])
             self.resolvedPlaybackId = ('p_' if plex else 'j_') + choice.id
             self.playing = (c, report)
-            self.selectedQuality = choice.video.label(choice.provider)
+            self.selectedQuality = choice.video.label(choice.provider, native_dolby_vision=native_dolby_vision)
             self.sourceCadence = (url, stream_rate(choice.streams, plex))
             self.sdrSource = (url, prefers_planar_sdr(choice))
             self.changed.emit()
@@ -1576,10 +1579,13 @@ def main(existing_app=None, boot_ready=None):
             e.setUiLanguage(b.interfaceLanguage)
 
     b.changed.connect(update_language)
-    from .film_os_player import FilmOSPlayer
+    from .film_os_player import FilmOSPlayer, native_dolby_vision_available
 
     b.standalone_image = bool(args.film_os_player_socket) and Path('/opt/nachtzaal/bin/session').is_file()
     native = FilmOSPlayer(args.film_os_player_socket, app) if args.film_os_player_socket else None
+    # Only the actual Nachtzaal Hades socket route can attempt DV-only streams.
+    # A standalone software preview, Qt or explicit mpv boot must not opt in.
+    b.native_dolby_vision = native_dolby_vision_available(b.standalone_image, native)
     if args.film_os_sdr or args.film_os_hdr_preview:
         from .film_os_sdr import SDRPlayer
 

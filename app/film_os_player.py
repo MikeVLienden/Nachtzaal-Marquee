@@ -95,6 +95,18 @@ def _hades_presentation():
         return False
 
 
+def native_dolby_vision_available(standalone_image, player):
+    # Reuse the existing presentation decision (including explicit mpv boot
+    # override) and require the deployed Hades launcher and Kodi executable.
+    return bool(
+        standalone_image
+        and player is not None
+        and player.hadesPresentation
+        and Path('/opt/nachtzaal/bin/nachtzaal-kodi-session').is_file()
+        and Path('/usr/lib/kodi/kodi.bin').is_file()
+    )
+
+
 class FilmOSPlayer(QObject):
     sourceChanged = Signal()
     positionChanged = Signal()

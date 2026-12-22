@@ -1,11 +1,11 @@
-# Nachtzaal Beta 2: backup, restore and app updates
+# Nachtzaal: backup, restore and app updates
 
 ## Back up before reflashing
 
-In Marquee, go to Settings → Settings → Create Backup. Choose a password of at
-least 12 characters. Copy `nachtzaal-backup.nzb` from the existing FAT32 NZLOGS
+In Marquee, go to Settings → Settings → Create Backup. Choose a non-empty password and
+confirm it. Prefer a strong, unique passphrase. Copy `nachtzaal-backup.nzb` from the existing FAT32 Backup (or legacy NZLOGS)
 volume to your computer before flashing; a whole-image flash overwrites all USB
-partitions. After flashing, copy it to NZLOGS and use Restore Backup. A restore
+partitions. After flashing, copy it to Backup (or legacy NZLOGS) and use Restore Backup. A restore
 replaces Marquee preferences, the selected HDMI audio settings and Plex/Jellyfin
 connections. It does not touch the servers or export logs, caches, SSH or OS
 settings. Marquee restarts. Use the same password; there is no password reset.

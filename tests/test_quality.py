@@ -274,6 +274,94 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(choose([ch('jellyfin', 20), ch('plex', 20)], 'jellyfin').provider, 'jellyfin')
         self.assertEqual(choose([ch('jellyfin', 10), ch('plex', 40, 'h264')], 'jellyfin').provider, 'jellyfin')
 
+    def test_native_hades_accepts_dolby_vision_only_originals_and_legacy_rejects_them(self):
+        # The values match real demo stream metadata, not a filename hint.
+        for profile, codec, compat, transfer in (
+            (4, 'hevc', 0, ''),
+            (5, 'hevc', 0, ''),
+            (10, 'av1', 1, 'smpte2084'),
+        ):
+            with self.subTest(profile=profile):
+                item = plex_movie()
+                stream_data = item['Media'][0]['Part'][0]['Stream'][0]
+                stream_data.update(
+                    codec=codec,
+                    colorTrc=transfer,
+                    DOVIPresent=1,
+                    DOVIProfile=profile,
+                    DOVIBLPresent=1,
+                    DOVIBLCompatID=compat,
+                )
+                p = Fixture('plex', {'7': item})
+                for original_only in (False, True):
+                    with self.assertRaises(ValueError):
+                        resolve({'plex': p}, 'plex', '7', 'plex', original_only=original_only)
+                    c, _, _ = resolve(
+                        {'plex': p},
+                        'plex',
+                        '7',
+                        'plex',
+                        original_only=original_only,
+                        native_dolby_vision=True,
+                    )
+                    self.assertEqual(c.route, '/library/parts/4/a.mkv')
+                    self.assertTrue(c.video.dv_only)
+                    self.assertTrue(c.video.dolby_vision)
+                    self.assertIn('Dolby Vision', c.video.label('plex', native_dolby_vision=True))
+                    self.assertNotIn('Dolby Vision', c.video.label('plex'))
+
+    def test_native_hades_direct_play_and_quality_priority(self):
+        j = Fixture(
+            'jellyfin',
+            {'1': movie()},
+            {
+                '1': [
+                    version('hdr', 3840, 2160, 30000000, 'HDR10'),
+                    version('dv', 3840, 2160, 20000000, 'DOVI'),
+                    version('8k', 7680, 4320, 90000000, 'DOVI'),
+                    version('no-direct', 3840, 2160, 94000000, 'DOVI', supports=False),
+                    version('unknown-codec', 3840, 2160, 95000000, 'DOVI'),
+                ]
+            },
+        )
+        j.versions['1'][1]['MediaStreams'][0]['DvProfile'] = 5
+        j.versions['1'][-1]['MediaStreams'][0]['Codec'] = 'mpeg1video'
+        legacy, _, _ = resolve({'jellyfin': j}, 'jellyfin', '1', 'jellyfin')
+        hades, _, _ = resolve({'jellyfin': j}, 'jellyfin', '1', 'jellyfin', native_dolby_vision=True)
+        self.assertEqual(legacy.version_id, 'hdr')
+        self.assertEqual(hades.version_id, 'dv')
+        self.assertTrue(hades.video.dolby_vision)
+        self.assertIn('Dolby Vision', hades.video.label('jellyfin', native_dolby_vision=True))
+
+    def test_native_hades_prefers_explicit_hdr10plus_over_static_hdr10(self):
+        item = plex_movie()
+        static = item['Media'][0]['Part'][0]['Stream'][0]
+        dynamic = dict(static, HDR10PlusPresent=1)
+        p = media_video('plex', item['Media'][0], [dynamic])
+        j = media_video('jellyfin', {}, [stream(3840, 2160, 30_000_000, 'HDR10Plus')])
+        self.assertEqual(p.hdr, 'HDR10+')
+        self.assertEqual(j.hdr, 'HDR10+')
+        hdr = media_video('plex', item['Media'][0], [static])
+        self.assertEqual(hdr.hdr, 'HDR10')
+        self.assertGreater(p.rank(native_dolby_vision=True), hdr.rank(native_dolby_vision=True))
+        self.assertEqual(p.rank(), hdr.rank())
+
+    def test_native_hades_does_not_override_source_preference(self):
+        ident = Identity('movie', {}, 'Film', None, None, '', 1000, 0, '')
+        p = Choice('plex', '1', ident, Video(3840, 2160, 'hevc', 10, 100, 'HDR10'), '', ())
+        j = Choice('jellyfin', '2', ident, Video(3840, 2160, 'hevc', 10, 100, '', True, True, 5), '', ())
+        self.assertIs(choose([p, j], 'plex', native_dolby_vision=True), j)
+        self.assertIs(choose([p, j], 'plex', preferred_source='plex', native_dolby_vision=True), p)
+        self.assertIs(choose([p, j], 'plex', preferred_source='jellyfin'), p)
+        # Profile 4 and unclassified DV-only sources may be handed to Hades,
+        # but are not automatically promoted over a known HDR10 original.
+        for profile in (0, 4):
+            candidate = Choice(
+                'jellyfin', '3', ident, Video(3840, 2160, 'hevc', 10, 100, '', True, True, profile), '', ()
+            )
+            self.assertIs(choose([candidate], 'plex', native_dolby_vision=True), candidate)
+            self.assertIs(choose([p, candidate], 'plex', native_dolby_vision=True), p)
+
     def test_known_unsupported_codec_is_rejected_and_aliases_share_a_bitrate_lane(self):
         ident = Identity('movie', {}, 'Test', None, None, '', 0, 0, '')
 

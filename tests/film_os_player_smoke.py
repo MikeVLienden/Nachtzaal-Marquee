@@ -17,7 +17,7 @@ from PySide6.QtNetwork import QLocalSocket
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtTest import QTest
 
-from app.film_os_player import FilmOSPlayer, relay_url
+from app.film_os_player import FilmOSPlayer, native_dolby_vision_available, relay_url
 from app.main import Backend
 from app import main as backend_code
 
@@ -133,6 +133,16 @@ with tempfile.TemporaryDirectory() as work:
     assert qml.rootObjects()
     window = qml.rootObjects()[0]
     assert window.property('externalPlayback')
+    assert not backend.native_dolby_vision
+    with patch('app.film_os_player.Path.is_file', return_value=True):
+        with patch('app.film_os_player._hades_presentation', return_value=True):
+            assert native_dolby_vision_available(True, player)
+            assert not native_dolby_vision_available(False, player)
+            assert not native_dolby_vision_available(True, None)
+        with patch('app.film_os_player._hades_presentation', return_value=False):
+            assert not native_dolby_vision_available(True, player)
+    with patch('app.film_os_player.Path.is_file', return_value=False):
+        assert not native_dolby_vision_available(True, player)
     received = wire.out
 
     def wait(check, why, timeout=3):
@@ -209,10 +219,13 @@ with tempfile.TemporaryDirectory() as work:
         route='part',
         item=SimpleNamespace(type='episode', duration=120000),
         version_id='version',
-        video=SimpleNamespace(label=lambda _: 'fixture'),
+        video=SimpleNamespace(label=lambda _, **kwargs: 'fixture'),
     )
 
+    backend.native_dolby_vision = True
+
     def resolve_in_provider(_catalogs, source, item, *args, **kwargs):
+        assert kwargs['native_dolby_vision'] is True
         if (source, item) == ('jellyfin', 'first'):
             return choice, 'First', 0
         assert source == 'plex' and item in ('previous', 'second'), (source, item)
