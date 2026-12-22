@@ -5,7 +5,7 @@ Plex and Jellyfin libraries together and hands playback to the Nachtzaal player.
 The original Marquee Beelink work is credited to Tapvaro; existing source
 notices and credits are retained.
 
-- [Beta 2 configuration backup and application updates](docs/beta2.md)
+- [Configuration backup and application updates](docs/beta2.md)
 - [USB images and flashing with Etcher](images/README.md)
 - [Nachtzaal-OS image build source](https://github.com/mikerwrs/Nachtzaal-OS)
 
@@ -16,7 +16,7 @@ Formatting is configured through `pyproject.toml` and `.qmlformat.ini`; both use
 four spaces rather than tab characters. To fix formatting, run `ruff format .`
 and `pyside6-qmlformat --inplace app/qml/*.qml`.
 App release versions use tags such as `v0.4.0-beta.2`, with beta builds marked
-as prereleases. Publish both signed app assets described in the Beta 2 guide
+as prereleases. Publish both signed app assets described in the backup and update guide
 for the release to appear in the Marquee updater.
 
 See [Marquee releases](https://github.com/mikerwrs/Nachtzaal-Marquee/releases) for signed app updates. No USB flash images have been published yet.
