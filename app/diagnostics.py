@@ -112,10 +112,19 @@ def log_failure(operation, error, *, provider=None, category=None):
     operation = operation if operation in _OPERATIONS else 'operation'
     provider = provider if provider in _PROVIDERS else '-'
     error_type = next((name for cls, name in _SAFE_TYPES if isinstance(error, cls)), 'Exception')
+    from . import beta_log
+
+    # Structured telemetry is additive. Its rate budget must not hide an
+    # existing sanitized traceback with a different call site.
+    beta_log.emit('app.failure', provider=provider, operation=operation, result=kind, http=status)
     status_part = f' http={status}' if status is not None else ''
-    print(
-        f'MarqueeError operation={operation} provider={provider} category={kind} '
-        f'type={error_type}{status_part} traceback={_app_stack(error.__traceback__)}',
-        file=sys.stderr,
-        flush=True,
-    )
+    try:
+        sink = sys.stderr
+        sink.write(
+            f'MarqueeError operation={operation} provider={provider} category={kind} '
+            f'type={error_type}{status_part} traceback={_app_stack(error.__traceback__)}\n'
+        )
+        sink.flush()
+    except (AttributeError, OSError, ValueError):
+        # Diagnostic output can be closed or unavailable in GUI contexts.
+        pass

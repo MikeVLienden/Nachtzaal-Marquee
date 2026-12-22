@@ -9,6 +9,7 @@ from .version import APP_NAME, APP_VERSION, DEVICE_NAME
 from .cast_portrait import cast_source, circular_png
 from base64 import b64decode
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from . import beta_log
 
 TICKS = 10_000_000
 _MISSING_PORTRAIT = b64decode(
@@ -106,9 +107,12 @@ class Client:
         if data is not None:
             h['Content-Type'] = 'application/json'
         h.update(headers or {})
-        return self.open(
+        return beta_log.open_request(
+            self.open,
             rq.Request(url, method=method, headers=h, data=json.dumps(data).encode() if data is not None else None),
             timeout=timeout,
+            provider=self.art_provider,
+            path=path,
         )
 
     def json(self, *a, **k):

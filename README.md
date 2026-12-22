@@ -48,3 +48,21 @@ Marquee also checks source eligibility, quality badges and exact source cadence
 using representative Plex/Jellyfin records built from the probed metadata.
 The suite is serial and time-limited. Passing does **not** verify HDMI output,
 Dolby Vision transport, HDR10+ display switching or audio passthrough.
+
+### Beta diagnostic logging
+
+A beta OS can enable Marquee's local diagnostics by setting
+NACHTZAAL_BETA_LOGGING=1 for the Marquee process. It is off by default. Marquee
+writes small, versioned MarqueeBeta JSON records to standard error for the
+system journal. The OS is responsible for journal retention and USB backup.
+
+Records cover app start/stop, browse and library results, account connected
+state, provider-request outcomes and response-header latency, playback
+selection and player-bridge state transitions. Repeated events are sampled
+and include a suppressed counter on a subsequent sample. A fixed per-minute
+budget reserves app/player entries even during provider-request storms.
+
+Records do not include media names, URLs, paths, account identifiers, query
+text, headers or credentials. Existing MarqueeError diagnostics separately
+include application function and line numbers. Export tools should whitelist
+these record formats rather than exporting all Qt or external-player output.

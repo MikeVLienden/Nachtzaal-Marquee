@@ -14,6 +14,7 @@ from fractions import Fraction
 from app.quality import media_video
 from app.quality_preview import audio_label, variants
 from app.refresh_rate import stream_rate
+from tools.demo_budget import MINIMUM_DEMOS, suite_seconds
 
 # Expected values independently recorded during inspection of the original demos.
 # video codec, width, height, pixel format, fps, transfer, DV profile, audio codec, audio profile substring, channels, HDR10+
@@ -111,7 +112,6 @@ DOVI_BASE_COMPAT = {'DoVi_Profile_7.6_FEL.mp4': 6, 'DoVi_Profile_8.4.mov': 4, 'H
 SECONDARY_AUDIO = {'Dolby_TrueHD7.1.m2ts': ('ac3', 6)}
 
 CASE_COMMAND_SECONDS = 20
-SUITE_SECONDS = 120
 THREADS = '2'
 INPUT_OPTIONS = [
     '-protocol_whitelist',
@@ -123,11 +123,20 @@ INPUT_OPTIONS = [
 ]
 
 
+class SuiteBudgetExceeded(RuntimeError):
+    """The overall demo budget ran out, not an individual fixture failure."""
+
+
 def run(args, deadline):
     remaining = deadline - time.monotonic()
     if remaining <= 0:
-        raise RuntimeError('demo suite exceeded its wall-clock budget')
-    result = subprocess.run(args, capture_output=True, timeout=min(remaining, CASE_COMMAND_SECONDS), check=False)
+        raise SuiteBudgetExceeded('demo suite exceeded its wall-clock budget')
+    try:
+        result = subprocess.run(args, capture_output=True, timeout=min(remaining, CASE_COMMAND_SECONDS), check=False)
+    except subprocess.TimeoutExpired as error:
+        if remaining <= CASE_COMMAND_SECONDS:
+            raise SuiteBudgetExceeded('demo suite exceeded its wall-clock budget') from error
+        raise
     if result.returncode or result.stderr:
         # Keep absolute paths and any filenames emitted by FFmpeg out of the report.
         raise RuntimeError(f'{Path(args[0]).name} reported an error (exit {result.returncode})')
@@ -317,6 +326,21 @@ def check_marquee_metadata(video, audio, dovi, expected, *, secondary=None):
         check(provider + ' sound badge', found.get('sound', ''), expected_audio)
 
 
+def check_variable_cadence(frames):
+    stamps = [frame.get('best_effort_timestamp') for frame in frames]
+    if any(type(stamp) is not int for stamp in stamps):
+        raise ValueError('incomplete frame timestamps cannot establish variable cadence')
+    periods = {b - a for a, b in zip(stamps, stamps[1:])}
+    if len(periods) < 2 or min(periods) <= 0:
+        raise ValueError('expected at least two distinct positive frame intervals')
+
+
+def demo_budget_seconds(cases=None):
+    cases = CASES if cases is None else cases
+    extended = sum(P7_ENHANCEMENT.get(name) == 'FEL' or values[4] == 'VFR' for name, values in cases.items())
+    return suite_seconds(len(cases), extended, len(SECONDARY_AUDIO))
+
+
 def check_demo(path, expected, deadline):
     codec, w, h, pix, fps, transfer, dv, ac, ap, ch, hdrplus = expected
     video, audio_tracks, dovi = probe_media(path, deadline)
@@ -362,10 +386,7 @@ def check_demo(path, expected, deadline):
     if not frames:
         raise ValueError('No decoded video frames')
     if fps == 'VFR':
-        stamps = [f['best_effort_timestamp'] for f in frames if type(f.get('best_effort_timestamp')) is int]
-        periods = {b - a for a, b in zip(stamps, stamps[1:])}
-        if len(periods) < 2 or min(periods) <= 0:
-            raise ValueError('expected at least two positive frame intervals')
+        check_variable_cadence(frames)
     side = [s for f in frames for s in f.get('side_data_list', [])]
     types = {s.get('side_data_type', '') for s in side}
     check('HDR10+ frame metadata', any('SMPTE2094-40' in t for t in types), hdrplus)
@@ -394,21 +415,35 @@ def check_demo(path, expected, deadline):
     return len(frames)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('demo_dir', type=Path)
-    folder = parser.parse_args().demo_dir.resolve()
+    folder = parser.parse_args(argv).demo_dir.resolve()
+    # Validate exactly the cases we are about to run, not the initial source literal.
+    cases = dict(CASES)
+    if len(cases) < MINIMUM_DEMOS:
+        parser.error(f'the runtime demo manifest must require at least {MINIMUM_DEMOS} demos; found {len(cases)}')
     if not folder.is_dir() or not all(shutil.which(executable) for executable in ('ffmpeg', 'ffprobe')):
         parser.error('expected a demo directory and ffmpeg/ffprobe on PATH')
-    deadline = time.monotonic() + SUITE_SECONDS
+    budget = demo_budget_seconds(cases)
+    deadline = time.monotonic() + budget
     failures = []
-    for name, expected in CASES.items():
+    for index, (name, expected) in enumerate(cases.items()):
         path = folder / name
         try:
+            if time.monotonic() >= deadline:
+                raise SuiteBudgetExceeded
             if path.is_symlink() or not path.is_file():
                 raise RuntimeError('expected a regular fixture file')
             frames = check_demo(path, expected, deadline)
             print(f'PASS {name} ({frames} decoded frames)', flush=True)
+        except SuiteBudgetExceeded:
+            print(
+                f'FAIL demo suite: wall-clock budget exhausted ({budget}s); '
+                f'{len(cases) - index} fixture check(s) incomplete.',
+                flush=True,
+            )
+            return 1
         except subprocess.TimeoutExpired:
             print(f'FAIL {name}: FFmpeg probe/decode timeout', flush=True)
             failures.append(name)
@@ -419,7 +454,7 @@ def main():
             print(f'FAIL {name}: could not read fixture or launch FFmpeg', flush=True)
             failures.append(name)
     print(
-        f'{len(CASES) - len(failures)}/{len(CASES)} demo checks passed. Software-only; HDMI/passthrough not verified.'
+        f'{len(cases) - len(failures)}/{len(cases)} demo checks passed. Software-only; HDMI/passthrough not verified.'
     )
     return bool(failures)
 

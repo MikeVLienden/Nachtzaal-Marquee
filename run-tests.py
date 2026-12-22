@@ -10,6 +10,8 @@ import subprocess
 import sys
 import tempfile
 
+from tools.demo_budget import PARENT_TIMEOUT_SECONDS
+
 ROOT = Path(__file__).resolve().parent
 # These suites use unittest discovery rather than a standalone entry point.
 UNIT_ONLY = {
@@ -172,11 +174,11 @@ def main():
                     [sys.executable, str(ROOT / demo_name), str(args.demo_dir.resolve())],
                     cwd=ROOT,
                     env=demo_env,
-                    timeout=150,
+                    timeout=PARENT_TIMEOUT_SECONDS,
                     check=False,
                 )
-            except subprocess.SubprocessError:
-                print(f'FAIL {demo_name}: timeout', flush=True)
+            except subprocess.TimeoutExpired:
+                print(f'FAIL {demo_name}: runner timeout after {PARENT_TIMEOUT_SECONDS}s', flush=True)
                 failures.append(demo_name)
             except OSError:
                 print(f'FAIL {demo_name}: could not start', flush=True)

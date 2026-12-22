@@ -1,4 +1,4 @@
-import argparse, json, os, re, sys, threading, uuid, queue, urllib.error
+import argparse, json, os, re, sys, threading, uuid, queue, urllib.error, time
 from pathlib import Path
 from PySide6.QtCore import QCoreApplication, QObject, Signal, Slot, QUrl, QTimer, QProcess, Qt, Property, QEvent
 from PySide6.QtGui import QGuiApplication
@@ -14,7 +14,7 @@ from .browsemodel import CatalogueRows
 from .plex import Plex, safe
 from .pairing import quick, plex_pin, PLEX_CONNECTION_ERRORS
 from .i18n import UserMessage, error_message, message
-from . import playback_ui, profile_backup, releases
+from . import beta_log, playback_ui, profile_backup, releases
 from .pointer import TVPointer
 from .power import FilmOSPower
 from .display_idle import DisplayIdle
@@ -356,6 +356,7 @@ class Backend(QObject):
                 self._endPlayback()
 
     def _endPlayback(self):
+        beta_log.emit('playback.state', state='stopped')
         self.playing = None
         self.subid += 1
         self.externalTracks = []
@@ -407,6 +408,7 @@ class Backend(QObject):
 
     @Slot(bool)
     def videoPlaying(self, active):
+        beta_log.emit('playback.state', state='active' if active else 'inactive')
         self.displayIdle.set_playing(active)
 
     def report_loop(self):
@@ -448,6 +450,7 @@ class Backend(QObject):
                 # Sign-out will retry removal of any stale cache left on disk.
                 log_failure('relink-cache', error, provider=provider)
         self.catalogs[provider] = catalogue
+        beta_log.emit('account.state', provider=provider, state='linked')
 
     def connect_client(self, c):
         if self.relay:
@@ -495,6 +498,7 @@ class Backend(QObject):
             self.setPref('playbackSource', value, tag='sourcePreference')
 
     def setPref(self, key, value, *, tag='preferences'):
+        beta_log.emit('ui.preference', setting=key)
         if not self.preferencesReadable:
             self.failed.emit(
                 tag, self.message('Je instellingen konden niet worden geladen. Wijzigingen zijn niet opgeslagen.')
@@ -888,6 +892,8 @@ class Backend(QObject):
             except OSError as error:
                 removed = False
                 log_failure('logout-cache', error, provider=provider)
+        if relay or catalogue:
+            beta_log.emit('account.state', provider=provider, state='unlinked')
         # Also remove caches left behind by earlier sign-ins or older versions.
         try:
             purge_caches(self.cfg.parent, [cat.path for cat in self.catalogs.values()])
@@ -990,6 +996,7 @@ class Backend(QObject):
 
     @Slot()
     def home(self):
+        beta_log.emit('ui.browse', section='home')
         if not self.catalogs:
             return
         self.req += 1
@@ -1018,7 +1025,9 @@ class Backend(QObject):
             return all(outcomes)
 
         def ok(complete):
-            self.homeLoaded.emit(self.homes())
+            rows = self.homes()
+            beta_log.emit('ui.results', section='home', rows=sum(len(group['items']) for group in rows))
+            self.homeLoaded.emit(rows)
             if not complete:
                 self.failed.emit(
                     'refresh',
@@ -1031,6 +1040,7 @@ class Backend(QObject):
 
     @Slot(str, str, str, int)
     def fetch(self, section, id, query, start):
+        beta_log.emit('ui.browse', section=section)
         self.req += 1
         n = self.req
         catalogs = dict(self.catalogs)
@@ -1089,6 +1099,7 @@ class Backend(QObject):
             return found
 
         def loaded(rows):
+            beta_log.emit('ui.results', section=section, rows=len(rows))
             # Relay URLs and Qt model updates belong on the GUI thread, after
             # async_ has checked both the account epoch and request number.
             if section in self.libraryModels:
@@ -1272,6 +1283,9 @@ class Backend(QObject):
         self.playReq += 1
         req = self.playReq
         src = 'plex' if id.startswith('p_') else 'jellyfin'
+        started = time.monotonic() if beta_log.enabled() else None
+        mode = getattr(self, 'beta_player_mode', 'qt')
+        beta_log.emit('playback.request', provider=src, mode=mode)
         catalogs = dict(self.catalogs)
         relays = dict(self.relays)
         preference = self.cataloguePreference
@@ -1357,6 +1371,20 @@ class Backend(QObject):
             self.playing = (c, report)
             self.selectedQuality = choice.video.label(choice.provider, native_dolby_vision=native_dolby_vision)
             self.sourceCadence = (url, stream_rate(choice.streams, plex))
+            if started is not None:
+                beta_log.emit(
+                    'playback.resolved',
+                    provider=choice.provider,
+                    mode=mode,
+                    codec=getattr(choice.video, 'codec', ''),
+                    range='Dolby Vision'
+                    if getattr(choice.video, 'dolby_vision', False)
+                    else getattr(choice.video, 'hdr', ''),
+                    width=getattr(choice.video, 'width', 0),
+                    height=getattr(choice.video, 'height', 0),
+                    cadence=beta_log.cadence_label(self.sourceCadence[1]),
+                    ms=round((time.monotonic() - started) * 1000),
+                )
             self.sdrSource = (url, prefers_planar_sdr(choice))
             self.changed.emit()
             self.playReady.emit(url, name, ms)
@@ -1422,6 +1450,11 @@ class Backend(QObject):
     def report(self, event, ms, paused):
         if self.playing and event in ('', '/Progress', '/Stopped'):
             c, p = self.playing
+            beta_log.emit(
+                'playback.report',
+                provider='plex' if isinstance(c, Plex) else 'jellyfin',
+                state='stopped' if event == '/Stopped' else ('progress' if event == '/Progress' else 'started'),
+            )
             self.reports.put((c, event, dict(p, PositionTicks=max(0, ms) * 10000, IsPaused=paused)))
             if event == '/Stopped':
                 self._endPlayback()
@@ -1530,6 +1563,7 @@ class Backend(QObject):
         self.launch(app)
 
     def close(self):
+        beta_log.emit('app.stop')
         self.sdrOutput.route(False, None, None)
         self.pendingLaunch = None
         self.cadence.release()
@@ -1579,13 +1613,27 @@ def main(existing_app=None, boot_ready=None):
             e.setUiLanguage(b.interfaceLanguage)
 
     b.changed.connect(update_language)
-    from .film_os_player import FilmOSPlayer, native_dolby_vision_available
+    from .film_os_player import FilmOSPlayer
 
     b.standalone_image = bool(args.film_os_player_socket) and Path('/opt/nachtzaal/bin/session').is_file()
-    native = FilmOSPlayer(args.film_os_player_socket, app) if args.film_os_player_socket else None
-    # Only the actual Nachtzaal Hades socket route can attempt DV-only streams.
-    # A standalone software preview, Qt or explicit mpv boot must not opt in.
-    b.native_dolby_vision = native_dolby_vision_available(b.standalone_image, native)
+    native = (
+        FilmOSPlayer(args.film_os_player_socket, app, standalone_image=b.standalone_image)
+        if args.film_os_player_socket
+        else None
+    )
+    # Use one capability decision for both handoff and playback telemetry.
+    b.native_dolby_vision = bool(native and native.native_dolby_vision)
+    b.beta_player_mode = (
+        native.beta_mode
+        if native is not None
+        else 'hdr-preview'
+        if args.film_os_hdr_preview
+        else 'software'
+        if args.film_os_sdr
+        else 'qt'
+    )
+    if not args.self_check:
+        beta_log.emit('app.start', mode=b.beta_player_mode)
     if args.film_os_sdr or args.film_os_hdr_preview:
         from .film_os_sdr import SDRPlayer
 
