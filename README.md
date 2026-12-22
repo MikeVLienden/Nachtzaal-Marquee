@@ -7,7 +7,7 @@ notices and credits are retained.
 
 - [Beta 2 configuration backup and application updates](docs/beta2.md)
 - [USB images and flashing with Etcher](images/README.md)
-- [Nachtzaal-OS image build source](https://github.com/mikerwrs/Nachtzaal-OS)
+- [Nachtzaal-OS image build source](https://github.com/MikeVLienden/Nachtzaal-OS)
 
 For development, install `requirements-test.txt` in a Python virtual environment
 and run `python3 run-tests.py`. Use `--no-media` if FFmpeg is unavailable.
@@ -19,4 +19,4 @@ App release versions use tags such as `v0.4.0-beta.2`, with beta builds marked
 as prereleases. Publish both signed app assets described in the Beta 2 guide
 for the release to appear in the Marquee updater.
 
-See [Marquee releases](https://github.com/mikerwrs/Nachtzaal-Marquee/releases) for signed app updates. No USB flash images have been published yet.
+See [Marquee releases](https://github.com/MikeVLienden/Nachtzaal-Marquee/releases) for signed app updates. No USB flash images have been published yet.

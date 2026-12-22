@@ -69,7 +69,13 @@ def configured_repo(trust=TRUST):
         repo = (trust / 'repository').read_text().strip()
     except OSError:
         return ''
-    return repo if REPO_RE.fullmatch(repo) and (trust / 'release.pem').is_file() else ''
+    if not REPO_RE.fullmatch(repo) or not (trust / 'release.pem').is_file():
+        return ''
+    # Older Nachtzaal images pin the repository name in a read-only system file.
+    # Route only this exact historical repository to the renamed owner.
+    if repo.casefold() == 'mikerwrs/nachtzaal-marquee':
+        return 'MikeVLienden/Nachtzaal-Marquee'
+    return repo
 
 
 def versions(repo, reader=fetch, *, current_version=APP_VERSION):
