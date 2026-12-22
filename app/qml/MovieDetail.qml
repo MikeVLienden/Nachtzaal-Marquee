@@ -523,7 +523,7 @@ Item {
                             spacing: 6
                             Text {
                                 textFormat: Text.PlainText
-                                text: parent.parent.modelData.author || ""
+                                text: parent.parent.modelData.author || "" // qmllint disable missing-property
                                 visible: !!text
                                 color: "#fff"
                                 font.pixelSize: 18
@@ -531,7 +531,7 @@ Item {
                             }
                             Text {
                                 textFormat: Text.PlainText
-                                text: parent.parent.modelData.text || ""
+                                text: parent.parent.modelData.text || "" // qmllint disable missing-property
                                 width: parent.width
                                 wrapMode: Text.WordWrap
                                 color: "#e0dce1"

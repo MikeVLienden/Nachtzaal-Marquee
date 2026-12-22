@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check Marquee source files for lint and whitespace errors."""
+"""Check Marquee source files for lint, formatting and whitespace errors."""
 
 import shutil
 import subprocess
@@ -46,6 +46,20 @@ def run(command, description):
     return subprocess.run(command, cwd=ROOT, check=False).returncode
 
 
+def qml_format(qmlformat, paths):
+    print(f'RUN  qmlformat ({len(paths)} QML files)', flush=True)
+    failures = []
+    for path in paths:
+        result = subprocess.run([qmlformat, str(path)], cwd=ROOT, check=False, capture_output=True)
+        name = path.relative_to(ROOT)
+        if result.returncode:
+            sys.stderr.write(result.stderr.decode(errors='replace'))
+            failures.append(f'{name}: qmlformat failed with exit code {result.returncode}')
+        elif result.stdout != path.read_bytes():
+            failures.append(f'{name}: not formatted; run pyside6-qmlformat --inplace {name}')
+    return failures
+
+
 def main():
     python_files = files('.py')
     qml_files = files('.qml')
@@ -55,16 +69,28 @@ def main():
 
     ruff = executable('ruff')
     qmllint = executable('pyside6-qmllint')
+    qmlformat = executable('pyside6-qmlformat')
     if not ruff:
         print('ruff is missing; install requirements-test.txt', file=sys.stderr)
         failures.append('ruff')
-    elif run([ruff, 'check', *map(str, python_files)], f'Ruff ({len(python_files)} Python files)'):
-        failures.append('ruff')
+    else:
+        if run([ruff, 'check', *map(str, python_files)], f'Ruff ({len(python_files)} Python files)'):
+            failures.append('ruff')
+        if run([ruff, 'format', '--check', *map(str, python_files)], f'Ruff format ({len(python_files)} Python files)'):
+            failures.append('ruff format')
     if not qmllint:
         print('pyside6-qmllint is missing; install requirements.txt', file=sys.stderr)
         failures.append('qmllint')
     elif run([qmllint, *map(str, qml_files)], f'qmllint ({len(qml_files)} QML files)'):
         failures.append('qmllint')
+    if not qmlformat:
+        print('pyside6-qmlformat is missing; install requirements.txt', file=sys.stderr)
+        failures.append('qmlformat')
+    else:
+        format_failures = qml_format(qmlformat, qml_files)
+        for failure in format_failures:
+            print(failure)
+        failures.extend(format_failures)
 
     if failures:
         print(f'Lint failed with {len(failures)} issue(s).', file=sys.stderr)

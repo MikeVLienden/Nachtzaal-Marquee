@@ -1305,7 +1305,9 @@ Window {
         if (!term)
             return
         searchBoard.close()
+        // qmllint disable missing-property
         Qt.inputMethod.hide()
+        // qmllint enable missing-property
         if (!hub.connected) {
             zone = "empty"
             focusRoot()

@@ -47,7 +47,9 @@ FocusScope {
                 }))).concat([actions])
 
     function open() {
+        // qmllint disable missing-property
         Qt.inputMethod.hide()
+        // qmllint enable missing-property
         symbols = false
         physicalEditing = false
         rowIndex = 0

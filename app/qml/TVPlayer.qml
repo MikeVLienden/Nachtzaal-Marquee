@@ -137,7 +137,7 @@ Item {
     readonly property int subtitleRow: externalIndex >= 0 ? findRow(subtitleOptions, "external", externalIndex) : findRow(subtitleOptions, observedSubtitle === -1 ? "off" : "internal", observedSubtitle)
     readonly property string currentAudio: audioRow >= 0 ? audioOptions[audioRow].title : qsTranslate("Nachtzaal", "Geen spoor")
     readonly property string currentSubtitle: subtitleRow >= 0 ? subtitleOptions[subtitleRow].title : externalIndex >= 0 || observedSubtitle === -2 ? qsTranslate("Nachtzaal", "Spoor laden…") : observedSubtitle >= 0 ? qsTranslate("Nachtzaal", "Ondertitelspoor ") + (observedSubtitle + 1) : qsTranslate("Nachtzaal", "Uit")
-    TrackLabels {
+    TrackLabels { // qmllint disable import
         id: labels
     }
 
@@ -158,7 +158,9 @@ Item {
             })
         for (let i = 0; i < data.length; i++) {
             const item = data[i]
+            // qmllint disable missing-property
             const srv = bridge && typeof bridge.serverTrack === "function" ? bridge.serverTrack(kind, i, data.length) : ({})
+            // qmllint enable missing-property
             let a = item.title, b = item.subtitle
             if (srv && srv.title && srv.title !== a) {
                 if (!item.hasLanguage)
@@ -215,7 +217,9 @@ Item {
         player.activeSubtitleTrack = r.kind === "internal" ? r.ix : -1
         externalIndex = r.kind === "external" ? r.ix : -1
         syncActiveTracks()
+        // qmllint disable missing-property
         bridge.pickSubtitle(externalIndex)
+        // qmllint enable missing-property
     }
     function defaults() {
         if (!sessionActive || !visible || !player.source.toString() || ![MediaPlayer.LoadedMedia, MediaPlayer.BufferedMedia, MediaPlayer.BufferingMedia].includes(player.mediaStatus))
@@ -320,8 +324,10 @@ Item {
         discover.stop()
         settle.stop()
         idle.stop()
+        // qmllint disable missing-property
         if (bridge)
             bridge.pickSubtitle(-1)
+        // qmllint enable missing-property
     }
     function openSheet(kind) {
         abortSeek()
@@ -619,7 +625,9 @@ Item {
         function onFailed(tag, message) {
             if (tag === "subs" && hud.externalIndex >= 0) {
                 hud.externalIndex = -1
+                // qmllint disable missing-property
                 hud.bridge.pickSubtitle(-1)
+                // qmllint enable missing-property
             }
         }
     }
@@ -630,7 +638,7 @@ Item {
         anchors.fill: parent
         active: !hud.externalEngine && hud.visible && GraphicsInfo.api === GraphicsInfo.Software
         sourceComponent: Component {
-            SoftwarePicture {
+            SoftwarePicture { // qmllint disable import
                 player: hud.player
             }
         }

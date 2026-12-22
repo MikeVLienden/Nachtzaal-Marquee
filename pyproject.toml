@@ -5,9 +5,8 @@ indent-width = 4
 extend-exclude = [".venv"]
 
 [tool.ruff.lint]
-# Start with correctness and indentation checks. The existing compact modules can
-# be migrated to the formatter separately without hiding functional changes in a
-# repository-wide formatting commit.
+# Start with correctness and indentation checks. The sources are already formatted,
+# and run-lint.py checks that they stay that way.
 select = ["E9", "F63", "F7", "F82", "W191"]
 
 [tool.ruff.format]
