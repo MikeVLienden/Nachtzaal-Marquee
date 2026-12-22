@@ -253,7 +253,7 @@ Window {
     if(!x)return
     if(mode==="home"&&shelves[shelf]&&shelves[shelf].key==="resume"&&['Episode','Movie','Video'].includes(x.type)){beginPlay(x,false);return}
     trail=trail.concat([snapshot()]);detail=x;hero=x;caption=x.title
-    if([qsTranslate("Nachtzaal","Series"),'Season','CollectionFolder','Folder','BoxSet','UserView'].includes(x.type)){mode="grid";zone="content";listing=[];pos=0;loadGroup('children',x.id,'');return}
+    if(['Series','Season','CollectionFolder','Folder','BoxSet','UserView'].includes(x.type)){mode="grid";zone="content";listing=[];pos=0;loadGroup('children',x.id,'');return}
     mode="detail";zone="content";pos=0;castIndex=0;focusRoot()
  }
  function beginPlay(x,fromZero){
@@ -670,7 +670,7 @@ Window {
  readonly property var previewRow: playback || playerLoading ? null : mode==="detail" ? detail :
      mode==="home" ? (zone==="content"?selected():homeHero) :
      ["grid","search"].includes(mode) ? (zone==="content"?selected():pointerPeek) : null
- readonly property string previewKey: previewRow && ["Movie",qsTranslate("Nachtzaal","Series"),"Episode"].includes(previewRow.type) ?
+ readonly property string previewKey: previewRow && ["Movie","Series","Episode"].includes(previewRow.type) ?
      JSON.stringify([artworkSession,previewRow.id,previewRow.type,previewRow.copies||[]]) : ""
  property var previewData: ({})
  property string previewDataKey: ""

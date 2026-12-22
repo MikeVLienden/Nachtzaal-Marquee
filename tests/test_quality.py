@@ -1,6 +1,9 @@
+import threading
+import time
 import unittest
 import urllib.error
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from app.quality import Identity, Video, Choice, choose, identities, matches, media_video, resolve, same_video
 
@@ -101,6 +104,50 @@ class SelectionTests(unittest.TestCase):
         j=Fixture('jellyfin',{'1':movie()},{'1':[version('hd',1920,1080,7000000)]})
         selected,_,_=resolve({'jellyfin':j,'plex':p},'jellyfin','1','plex')
         self.assertEqual(selected.provider,'jellyfin')
+
+    def test_newest_bookmark_wins_across_servers(self):
+        def resumed(jf_date,plex_date,plex_ms=300000):
+            data={'PlaybackPositionTicks':3000*10_000_000}
+            if jf_date:data['LastPlayedDate']=jf_date
+            j=Fixture('jellyfin',{'1':movie(UserData=data)},{'1':[version('hd',1920,1080,7000000)]})
+            extra={'lastViewedAt':plex_date} if plex_date else {}
+            p=Fixture('plex',{'7':plex_movie(viewOffset=plex_ms,**extra)},rows=[{'id':'p_7','type':'Movie','guids':['imdb://tt1234567']}])
+            choice,_,position=resolve({'jellyfin':j,'plex':p},'jellyfin','1','jellyfin')
+            self.assertEqual(choice.provider,'plex')
+            return position
+        date='2026-12-20T20:00:00.1234567Z';seconds=1797796800
+        self.assertEqual(resumed(date,seconds-3600),3000000)
+        self.assertEqual(resumed(date,seconds+3600),300000)
+        self.assertEqual(resumed('',0),3000000)
+        self.assertEqual(resumed(date,seconds+3600,0),3000000)
+
+    def test_slow_optional_server_does_not_hold_up_a_playable_original(self):
+        release=threading.Event();self.addCleanup(release.set)
+        j=Fixture('jellyfin',{'1':movie()},{'1':[version('hd',1920,1080,7000000)]})
+        p=Fixture('plex',{},rows=[{'id':'p_7','type':'Movie','guids':['imdb://tt1234567']}])
+        def hang(id,**k):
+            release.wait(10);raise TimeoutError
+        p.detail_native=hang
+        with patch('app.quality.OPTIONAL_GRACE',.1):
+            started=time.monotonic()
+            selected,_,_=resolve({'jellyfin':j,'plex':p},'jellyfin','1','jellyfin')
+        self.assertEqual(selected.provider,'jellyfin')
+        self.assertLess(time.monotonic()-started,3)
+
+    def test_unreachable_server_is_tried_once_and_preferred_server_gets_time(self):
+        j=Fixture('jellyfin',{'1':movie()},{'1':[version('hd',1920,1080,7000000)]})
+        rows=[{'id':'p_%d'%i,'type':'Movie','guids':['imdb://tt1234567']} for i in (7,8,9)]
+        p=Fixture('plex',{str(i):TimeoutError() for i in (7,8,9)},rows=rows)
+        selected,_,_=resolve({'jellyfin':j,'plex':p},'jellyfin','1','jellyfin')
+        self.assertEqual((selected.provider,len(p.actions)),('jellyfin',1))
+        p=Fixture('plex',{'7':plex_movie()},rows=rows[:1])
+        read=p.detail
+        def late(id,**k):
+            time.sleep(.3);return read(id,**k)
+        p.detail_native=late
+        with patch('app.quality.OPTIONAL_GRACE',.01):
+            selected,_,_=resolve({'jellyfin':j,'plex':p},'jellyfin','1','jellyfin',preferred_source='plex')
+        self.assertEqual(selected.provider,'plex')
 
     def test_hdr_fallback_and_same_codec_bitrate(self):
         ps={'streamType':'1','codec':'hevc','DOVIPresent':1,'DOVIProfile':5,'DOVIBLPresent':1,'colorTrc':'smpte2084'}

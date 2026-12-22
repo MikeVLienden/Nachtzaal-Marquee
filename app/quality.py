@@ -6,11 +6,13 @@ turns a non-playable version into a server transcode.
 """
 import concurrent.futures
 import re
+import threading
 import time
 import urllib.error
 from .i18n import UserMessage
 from dataclasses import dataclass
 
+from .catalog import stamp
 from .core import quoteid
 from .plex import safe
 
@@ -18,6 +20,8 @@ MAX_WIDTH = 4096
 MAX_HEIGHT = 2160
 METADATA_TIMEOUT = 5
 OPTIONAL_BUDGET = 8
+# Extra time for another server once the selected one has a playable original.
+OPTIONAL_GRACE = 2.5
 DIRECT_CODECS = frozenset(('hevc','av1','vp9','h264','mpeg4','mpeg2video','vc1','vp8'))
 CODEC_ALIASES = {'h265':'hevc','hvc1':'hevc','avc':'h264','avc1':'h264','mpeg2':'mpeg2video'}
 PROVIDERS = frozenset(('imdb','tmdb','tvdb'))
@@ -84,6 +88,7 @@ class Identity:
     duration: int
     position: int
     edition: str
+    viewed: int = 0  # epoch seconds of the last playback, 0 when unknown
 
 
 def identity(provider, item):
@@ -91,12 +96,14 @@ def identity(provider, item):
         ty = str(item.get('type') or '').lower()
         return Identity(ty, provider_ids(provider,item), str(item.get('title') or ''), item.get('parentIndex'),
                         item.get('index'), str(item.get('grandparentRatingKey') or ''), number(item.get('duration')),
-                        number(item.get('viewOffset')), norm_title(item.get('editionTitle')))
+                        number(item.get('viewOffset')), norm_title(item.get('editionTitle')),
+                        number(item.get('lastViewedAt')))
     ty = str(item.get('Type') or '').lower()
     return Identity(ty, provider_ids(provider,item), str(item.get('Name') or ''), item.get('ParentIndexNumber'),
                     item.get('IndexNumber'), str(item.get('SeriesId') or ''), number(item.get('RunTimeTicks'))//10000,
                     number((item.get('UserData') or {}).get('PlaybackPositionTicks'))//10000,
-                    norm_title(item.get('EditionTitle')))
+                    norm_title(item.get('EditionTitle')),
+                    stamp(re.sub(r'\.[0-9]+','',str((item.get('UserData') or {}).get('LastPlayedDate') or ''))))
 
 
 def runtime_close(a,b):
@@ -225,6 +232,31 @@ def choose(choices, prefer, *, preferred_source='auto'):
     return max(best_by_codec.values(),key=lambda c:c.provider==prefer)
 
 
+def resume_position(selected, played):
+    """Bookmark for the copy that will play, given the copy the user selected."""
+    if not selected.position or not runtime_close(selected.duration,played.duration):
+        return played.position
+    # Each server keeps its own bookmark. The most recent one wins; without two
+    # dates, use the bookmark the user saw on the selected title.
+    if played.position and selected.viewed and played.viewed > selected.viewed:
+        return played.position
+    return min(selected.position,max(0,played.duration-1000))
+
+
+def _unreachable(error):
+    return isinstance(error,OSError) and not isinstance(error,urllib.error.HTTPError)
+
+
+def _background(fn, *args):
+    # Daemon threads, unlike a pool, can be left behind without delaying playback or exit.
+    future=concurrent.futures.Future()
+    def run():
+        try:future.set_result(fn(*args))
+        except BaseException as error:future.set_exception(error)
+    threading.Thread(target=run,daemon=True).start()
+    return future
+
+
 def _read(cat, rid):
     if cat.kind=='plex':
         return cat.c.detail_native(rid, timeout=METADATA_TIMEOUT)
@@ -322,7 +354,8 @@ def resolve(catalogs, provider, rid, prefer, hints=(), *, original_only=False, p
         if kind!=provider and source_parent and current.type=='episode':
             shows=[_row_id(kind,row) for row in lib if row.get('type')=='Series' and matches(source_parent,identities(row.get('guids',[])))]
             try:ids+=_other_episodes(cat,current,[v for v in dict.fromkeys(shows) if v],deadline)
-            except (KeyError,ValueError,OSError):pass
+            except (KeyError,ValueError,OSError) as error:
+                if _unreachable(error):ids=[]
         found={}; found_parent={}
         for val,pr in ids:
             if kind==provider and val==rid:continue
@@ -337,7 +370,8 @@ def resolve(catalogs, provider, rid, prefer, hints=(), *, original_only=False, p
                     matched_parent=matches(source_parent,provider_ids(kind,_read(cat,quoteid(other.parent))))
                 if same_video(current,other,matched_parent):
                     options.append((val,data,other))
-            except (KeyError,ValueError,OSError):continue
+            except (KeyError,ValueError,OSError) as error:
+                if _unreachable(error):break  # do not spend a timeout on every other copy
         result=[]
         first_error=None
         for key,data,ident in options:
@@ -347,9 +381,13 @@ def resolve(catalogs, provider, rid, prefer, hints=(), *, original_only=False, p
                 if kind==provider and key==rid:first_error=exc
         return result,first_error
     # If an optional server is slow, do not make a local original wait indefinitely.
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-        pending=[pool.submit(from_catalog,k,cat) for k,cat in catalogs.items()]
-        infos=[f.result() for f in pending]
+    pending={k:_background(from_catalog,k,cat) for k,cat in catalogs.items()}
+    playable=any(c.video.usable() for c in pending[provider].result()[0])
+    for kind,future in pending.items():
+        # An explicitly preferred server, or the only one left, gets its full budget.
+        if kind!=provider:
+            concurrent.futures.wait([future],OPTIONAL_GRACE if playable and kind!=preferred_source else None)
+    infos=[f.result() for f in pending.values() if f.done()]
     choices=[c for result,_ in infos for c in result]
     if not choices:
         err=next((err for _,err in infos if err),None)
@@ -358,8 +396,5 @@ def resolve(catalogs, provider, rid, prefer, hints=(), *, original_only=False, p
     choice=choose(choices,prefer,preferred_source=preferred_source)
     # Progress is written only against the actual selected source by the player. A bookmark
     # may move across copies only when duration has been checked and the actual copy is fresh.
-    resume=choice.item.position
-    if choice.provider!=provider or choice.id!=rid:
-        if not resume and runtime_close(current.duration,choice.item.duration):
-            resume=min(current.position,max(0,choice.item.duration-1000))
-    return choice,current.title,resume
+    same=choice.provider==provider and choice.id==rid
+    return choice,current.title,current.position if same else resume_position(current,choice.item)

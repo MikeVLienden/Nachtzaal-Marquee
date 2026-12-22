@@ -250,7 +250,13 @@ class Backend(QObject):
     @Slot(bool)
     def mediaScreen(self,active):
         self.mediaScreenActive=active
-        if not active:self.cadence.left()
+        if not active:
+            self.cadence.left()
+            # A title that failed or was cancelled before its first frame never
+            # reports /Stopped, but must not keep counting as active playback.
+            if self.playing:self._endPlayback()
+    def _endPlayback(self):
+        self.playing=None;self.subid+=1;self.externalTracks=[];self.trackInfo={};self.sub=Track([]);self.selectedQuality='';self.changed.emit()
     @Slot(str,QObject,QObject,result=QObject)
     def playbackVideoOutput(self,url,direct,display):
         # No video bridge on sidecar-only titles or during teardown. Unknown
@@ -889,8 +895,7 @@ class Backend(QObject):
     def report(self,event,ms,paused):
         if self.playing and event in ('','/Progress','/Stopped'):
             c,p=self.playing;self.reports.put((c,event,dict(p,PositionTicks=max(0,ms)*10000,IsPaused=paused)))
-            if event=='/Stopped':
-                self.playing=None;self.subid+=1;self.externalTracks=[];self.trackInfo={};self.sub=Track([]);self.selectedQuality='';self.changed.emit()
+            if event=='/Stopped':self._endPlayback()
     @Slot(result='QVariantList')
     def genres(self):return sorted({str(g) for row in self.all_('library') for g in row.get('genres',[])},key=str.casefold)
     @Property(str,notify=changed)
