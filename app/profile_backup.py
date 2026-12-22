@@ -175,7 +175,11 @@ def restore(profile, settings):
             def ignore(folder, names):
                 if Path(folder) != profile:
                     return []
-                return [n for n in names if n in PROFILE or (n.startswith('catalog-') and n.endswith('.json'))]
+                return [
+                    n
+                    for n in names
+                    if n in PROFILE or (n.startswith(('catalog-', 'metadata-')) and n.endswith('.json'))
+                ]
 
             shutil.copytree(profile, staged, symlinks=True, copy_function=os.link, ignore=ignore)
             staged.chmod(0o700)

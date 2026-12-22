@@ -59,7 +59,9 @@ def merge(items, prefer='jellyfin'):
     keys = {}
     for index, row in enumerate(ordered):
         for guid in row.get('guids', []):
-            key = (row['type'], guid)
+            # Experimental file sources have no server-verified media identity.
+            # Do not let a scraper/NFO cause playback of a different edition.
+            key = (row['type'], guid, row['id'] if row.get('src') in ('smb', 'nfs') else '')
             first = keys.setdefault(key, index)
             left, right = sorted((root(index), root(first)))
             parents[right] = left

@@ -25,7 +25,7 @@ _EVENTS = {
     'app.failure': ({'provider', 'operation', 'result', 'http'}, ('provider', 'operation', 'result'), 12),
 }
 _ENUMS = {
-    'provider': frozenset({'plex', 'jellyfin', 'plex-cloud'}),
+    'provider': frozenset({'plex', 'jellyfin', 'plex-cloud', 'smb', 'nfs', 'omdb'}),
     'mode': frozenset({'hades', 'film-os', 'qt', 'software', 'hdr-preview'}),
     'section': frozenset({'home', 'films', 'series', 'search', 'children', 'settings'}),
     'state': frozenset(
@@ -72,6 +72,7 @@ _ENUMS = {
             'controllers',
             'intro',
             'library',
+            'metadata',
             'login',
             'logout-cache',
             'logout-session',

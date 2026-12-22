@@ -47,7 +47,7 @@ _OPERATIONS = frozenset(
         'watch',
     }
 )
-_PROVIDERS = frozenset({'plex', 'jellyfin'})
+_PROVIDERS = frozenset({'plex', 'jellyfin', 'smb', 'nfs', 'omdb'})
 _SAFE_TYPES = (
     (urllib.error.HTTPError, 'HTTPError'),
     (urllib.error.URLError, 'URLError'),

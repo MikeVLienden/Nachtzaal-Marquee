@@ -4,6 +4,66 @@
   <context>
     <name>Nachtzaal</name>
     <message>
+      <source>De metadata-instelling is opgeslagen, maar de oude cache kon niet worden gewist.</source>
+      <translation>Metadata settings were saved, but the old cache could not be removed.</translation>
+    </message>
+    <message>
+      <source>Netwerkmap Koppelen</source>
+      <translation>Link Network Share</translation>
+    </message>
+    <message>
+      <source>Lokale NFO-bestanden en optionele online metadata.</source>
+      <translation>Local NFO files and optional online metadata.</translation>
+    </message>
+    <message>
+      <source>Alleen Lokaal</source>
+      <translation>Local Only</translation>
+    </message>
+    <message>
+      <source>Vul een gedeelde netwerkmap in, bijvoorbeeld smb://192.168.1.1/Films. Alleen-lezen toegang is voldoende. Laat gebruikersnaam en wachtwoord leeg voor gasttoegang.</source>
+      <translation>Enter a network share, for example smb://192.168.1.1/Movies. Read-only access is sufficient. Leave username and password blank for guest access.</translation>
+    </message>
+    <message>
+      <source>Vul een NFS-export in, bijvoorbeeld nfs://192.168.1.1/Films. De server bepaalt toegang op basis van zijn exportregels; gebruik een alleen-lezen export.</source>
+      <translation>Enter an NFS export, for example nfs://192.168.1.1/Movies. The server controls access through its export rules; use a read-only export.</translation>
+    </message>
+    <message>
+      <source>Protocolversie</source>
+      <translation>Protocol Version</translation>
+    </message>
+    <message>
+      <source>Netwerkmap Ontkoppelen</source>
+      <translation>Disconnect Network Share</translation>
+    </message>
+    <message>
+      <source>Alleen de lokale koppeling wordt verwijderd. De bestanden op de server blijven behouden.</source>
+      <translation>Only the local connection is removed. Files on the server remain unchanged.</translation>
+    </message>
+    <message>
+      <source>De netwerkmap kon niet veilig worden geopend. Koppel opnieuw.</source>
+      <translation>The network share could not be opened safely. Reconnect it.</translation>
+    </message>
+    <message>
+      <source>Vul een geldige OMDb API-sleutel in.</source>
+      <translation>Enter a valid OMDb API key.</translation>
+    </message>
+    <message>
+      <source>Ongeldig SMB-adres. Gebruik smb://server/share.</source>
+      <translation>Invalid SMB address. Use smb://server/share.</translation>
+    </message>
+    <message>
+      <source>Kies SMB2, SMB3 of Automatisch.</source>
+      <translation>Choose SMB2, SMB3 or Automatic.</translation>
+    </message>
+    <message>
+      <source>Ongeldige SMB-inloggegevens.</source>
+      <translation>Invalid SMB credentials.</translation>
+    </message>
+    <message>
+      <source>De netwerkmap bevat te veel bestanden.</source>
+      <translation>The network share contains too many files.</translation>
+    </message>
+    <message>
       <source>Sorteerscore: %1% · Rotten Tomatoes (publiek)</source>
       <translation>Ranking score: %1% · Rotten Tomatoes (audience)</translation>
     </message>
@@ -1565,7 +1625,7 @@ This test build runs in WSL. Native Dolby Vision, HDR10+ and HDMI audio passthro
     </message>
     <message>
       <source>Uitschakelen</source>
-      <translation>Shut Down</translation>
+      <translation>Shutdown</translation>
     </message>
     <message>
       <source>Versie %1</source>
@@ -1590,6 +1650,22 @@ This test build runs in WSL. Native Dolby Vision, HDR10+ and HDMI audio passthro
     <message>
       <source>Code Connect</source>
       <translation>Code Connect</translation>
+    </message>
+    <message>
+      <source>Back-up &amp; Herstel</source>
+      <translation>Backup &amp; Restore</translation>
+    </message>
+    <message>
+      <source>Bewaar je instellingen en serverkoppelingen in een versleutelde back-up.</source>
+      <translation>Save your settings and server connections in an encrypted backup.</translation>
+    </message>
+    <message>
+      <source>Software-updates</source>
+      <translation>Software Updates</translation>
+    </message>
+    <message>
+      <source>Bekijk en installeer beschikbare Marquee-versies.</source>
+      <translation>Browse and install available Marquee versions.</translation>
     </message>
     <message>
       <source>Back-up Maken</source>
@@ -1756,6 +1832,49 @@ This test build runs in WSL. Native Dolby Vision, HDR10+ and HDMI audio passthro
     <message>
       <source>Toegevoegd</source>
       <translation>Date Added</translation>
+    </message>
+  </context>
+  <context>
+    <name>NachtzaalMetadata</name>
+    <message>
+      <source>Metadata Scraper</source>
+      <translation>Metadata Scraper</translation>
+    </message>
+    <message>
+      <source>Vul je eigen OMDb API-sleutel in.</source>
+      <translation>Enter your own OMDb API key.</translation>
+    </message>
+    <message>
+      <source>Instellingen niet opgeslagen. Controleer je sleutel en probeer opnieuw.</source>
+      <translation>Settings not saved. Check your key and try again.</translation>
+    </message>
+    <message>
+      <source>Kies een optionele metadatabron voor je SMB-bibliotheek. Lokale NFO-bestanden werken ook zonder online scraper.</source>
+      <translation>Choose an optional metadata source for your SMB library. Local NFO files also work without an online scraper.</translation>
+    </message>
+    <message>
+      <source>Uit (Alleen Lokaal)</source>
+      <translation>Off (Local Only)</translation>
+    </message>
+    <message>
+      <source>OMDb ontvangt de IMDb-ID of titel en jaar van je films en series. Gebruik je eigen API-sleutel (omdbapi.com/apikey.aspx).</source>
+      <translation>OMDb receives the IMDb ID or title and year of your movies and series. Use your own API key (omdbapi.com/apikey.aspx).</translation>
+    </message>
+    <message>
+      <source>Metadata: OMDb API door Brian Fritz (CC BY-NC 4.0, alleen niet-commercieel gebruik).</source>
+      <translation>Metadata: OMDb API by Brian Fritz (CC BY-NC 4.0, non-commercial use only).</translation>
+    </message>
+    <message>
+      <source>Sleutel Opgeslagen (leeg laten om te behouden)</source>
+      <translation>Key Saved (leave blank to keep it)</translation>
+    </message>
+    <message>
+      <source>OMDb API-sleutel</source>
+      <translation>OMDb API Key</translation>
+    </message>
+    <message>
+      <source>Metadata Scraper Instellingen</source>
+      <translation>Metadata Scraper Settings</translation>
     </message>
   </context>
 </TS>

@@ -4,15 +4,16 @@ import QtQuick.Controls
 Row {
     id: choices
     property int current: -1
+    property bool networkSources: false
     signal picked(int index)
     spacing: 16
     Repeater {
-        model: ["Plex", "Jellyfin"]
+        model: networkSources ? ["Plex", "Jellyfin", "SMB", "NFS"] : ["Plex", "Jellyfin"]
         delegate: Button {
             id: tile
             required property int index
             required property string modelData
-            objectName: index === 0 ? "addPlex" : "addJellyfin"
+            objectName: ["addPlex", "addJellyfin", "addSmb", "addNfs"][index]
             text: modelData
             Accessible.name: qsTranslate("Nachtzaal", "%1 toevoegen").arg(modelData)
             hoverEnabled: true
@@ -28,14 +29,23 @@ Row {
             }
             contentItem: Item {
                 Image {
-                    objectName: tile.index === 0 ? "plexMark" : "jellyfinMark"
+                    objectName: ["plexMark", "jellyfinMark", "", ""][tile.index]
+                    visible: tile.index < 2
                     anchors.centerIn: parent
                     width: 82
                     height: 82
-                    source: tile.index === 0 ? "AddPlex.svg" : "AddJellyfin.svg"
+                    source: tile.index === 0 ? "AddPlex.svg" : tile.index === 1 ? "AddJellyfin.svg" : ""
                     // Keep the 82-unit layout; rasterize the marks for a 4K canvas.
                     sourceSize: Qt.size(256, 256)
                     fillMode: Image.PreserveAspectFit
+                }
+                Text {
+                    anchors.centerIn: parent
+                    visible: tile.index >= 2
+                    text: tile.modelData
+                    color: "#f6f6f8"
+                    font.pixelSize: 31
+                    font.bold: true
                 }
                 Rectangle {
                     anchors.right: parent.right

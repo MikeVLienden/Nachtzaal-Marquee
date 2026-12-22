@@ -292,7 +292,9 @@ Window {
 
     readonly property string languageTitle: qsTranslate("Nachtzaal", "Taal")
     readonly property string sourcePreferenceTitle: qsTranslate("Nachtzaal", "Voorkeur Afspelen Content")
+    readonly property bool networkFiles: hub.networkFilesAvailable === true
     readonly property bool canChooseSource: hub.hasPlex && hub.hasJellyfin
+    property string networkKind: "smb"
     onCanChooseSourceChanged: {
         if (canChooseSource)
             return
@@ -312,15 +314,39 @@ Window {
             title: qsTranslate("Nachtzaal", "Servers"),
             icon: 6,
             hint: canChooseSource ? qsTranslate("Nachtzaal", "Beheer je eigen bibliotheken en kies welke bron bij dubbele titels voorrang krijgt.") : qsTranslate("Nachtzaal", "Koppel of beheer je Plex- en Jellyfin-bibliotheken."),
-            rows: [[0, "Jellyfin", hub.hasJellyfin ? providerLinkedLabel : providerUnlinkedLabel], [1, "Plex", hub.hasPlex ? providerLinkedLabel : providerUnlinkedLabel], ...(canChooseSource ? [[2, sourcePreferenceTitle, qsTranslate("Nachtzaal", "Kies Plex, Jellyfin of Automatisch als voorkeurskeuze.")]] : [])]
+            rows: [[0, "Jellyfin", hub.hasJellyfin ? providerLinkedLabel : providerUnlinkedLabel], [1, "Plex", hub.hasPlex ? providerLinkedLabel : providerUnlinkedLabel], ...(canChooseSource ? [[2, sourcePreferenceTitle, qsTranslate("Nachtzaal", "Kies Plex, Jellyfin of Automatisch als voorkeurskeuze.")]] : []), ...(networkFiles ? [[30, "SMB", hub.hasSmb ? providerLinkedLabel : qsTranslate("Nachtzaal", "Netwerkmap Koppelen")], [31, "NFS", hub.hasNfs ? providerLinkedLabel : qsTranslate("Nachtzaal", "Netwerkmap Koppelen")]] : [])]
         },
         {
             key: "general",
             title: qsTranslate("Nachtzaal", "Instellingen"),
             icon: 5,
             hint: qsTranslate("Nachtzaal", "Kies de interfacetaal en audio-uitvoer."),
-            rows: [[19, languageTitle, hub.interfaceLanguage === "en" ? "English" : "Nederlands"], ...(filmOSPlayer && filmOSPlayer.audioSettingsAvailable ? [[21, audioDeviceLabel(), filmOSPlayer.audioDevice || "PulseAudio / PCM"], [22, "Audio Passthrough", audioTierLabel(0) + " / " + audioTierLabel(1)]] : []), ...(hub.maintenanceAvailable ? [[26, qsTranslate("Nachtzaal", "Back-up Maken"), ""], [27, qsTranslate("Nachtzaal", "Back-up Terugzetten"), ""], [28, qsTranslate("Nachtzaal", "Marquee Bijwerken"), ""]] : [])]
+            rows: [[19, languageTitle, hub.interfaceLanguage === "en" ? "English" : "Nederlands"], ...(filmOSPlayer && filmOSPlayer.audioSettingsAvailable ? [[21, audioDeviceLabel(), filmOSPlayer.audioDevice || "PulseAudio / PCM"], [22, "Audio Passthrough", audioTierLabel(0) + " / " + audioTierLabel(1)]] : [])]
         },
+        ...(hub.maintenanceAvailable ? [
+                {
+                    key: "backup",
+                    title: qsTranslate("Nachtzaal", "Back-up & Herstel"),
+                    icon: 5,
+                    hint: qsTranslate("Nachtzaal", "Bewaar je instellingen en serverkoppelingen in een versleutelde back-up."),
+                    rows: [[26, qsTranslate("Nachtzaal", "Back-up Maken"), ""], [27, qsTranslate("Nachtzaal", "Back-up Terugzetten"), ""]]
+                },
+                {
+                    key: "updates",
+                    title: qsTranslate("Nachtzaal", "Software-updates"),
+                    icon: 5,
+                    hint: qsTranslate("Nachtzaal", "Bekijk en installeer beschikbare Marquee-versies."),
+                    rows: [[28, qsTranslate("Nachtzaal", "Marquee Bijwerken"), qsTranslate("Nachtzaal", "Versie %1").arg(win.releaseVersion)]]
+                }
+            ] : []), ...(networkFiles ? [
+                {
+                    key: "metadata",
+                    title: qsTranslate("NachtzaalMetadata", "Metadata Scraper Instellingen"),
+                    icon: 5,
+                    hint: qsTranslate("Nachtzaal", "Lokale NFO-bestanden en optionele online metadata."),
+                    rows: [[32, qsTranslate("NachtzaalMetadata", "Metadata Scraper Instellingen"), hub.smbMetadataProvider === "omdb" ? "OMDb" : qsTranslate("Nachtzaal", "Alleen Lokaal")]]
+                }
+            ] : []),
         {
             key: "about",
             title: qsTranslate("Nachtzaal", "Over Marquee"),
@@ -517,12 +543,13 @@ Window {
         }
     }
     // Cancel when leaving the account flow, regardless of how navigation got there.
-    readonly property bool inAccountFlow: ["login", "plexlogin", "pair", "plexchoice"].includes(mode)
+    readonly property bool inAccountFlow: ["login", "plexlogin", "networklogin", "pair", "plexchoice"].includes(mode)
     onInAccountFlowChanged: if (!inAccountFlow && hub) {
         hub.cancelPair()
         pairReturnMode = ""
         password.text = ""
         plexToken.text = ""
+        networkForm.clearSecret()
     }
     function pop() {
         if (zone === "header" && nav === powerIndex) {
@@ -819,8 +846,10 @@ Window {
         providerIndex = index
         if (index === 0)
             plexLoginPage()
-        else
+        else if (index === 1)
             loginPage()
+        else if (networkFiles)
+            networkLoginPage(index === 2 ? "smb" : "nfs")
     }
     property var watchChanges: ({})
     property var subtitlePick: ({})
@@ -991,11 +1020,11 @@ Window {
         }
         if (zone === "empty") {
             if (!hub.connected && dx > 0) {
-                providerIndex = 1
+                providerIndex = Math.min(networkFiles ? 3 : 1, providerIndex + 1)
                 return
             }
-            if (!hub.connected && dx < 0 && providerIndex === 1) {
-                providerIndex = 0
+            if (!hub.connected && dx < 0 && providerIndex > 0) {
+                providerIndex -= 1
                 return
             }
             if (dx < 0)
@@ -1160,6 +1189,14 @@ Window {
         plexToken.text = ""
         plexUrl.forceActiveFocus()
     }
+    function networkLoginPage(kind) {
+        rememberAccountOrigin()
+        networkKind = kind
+        mode = "networklogin"
+        busy = false
+        zone = "form"
+        networkForm.open(hub.networkSettings(kind))
+    }
     function startPlexPair() {
         pairReturnMode = "plexlogin"
         mode = "pair"
@@ -1219,6 +1256,14 @@ Window {
         audioCodecSheet.open(group.name, [qsTranslate("Nachtzaal", "Uit (PCM)")].concat(group.labels), audioTier(family))
     }
     function settingsAction(i) {
+        if (i === 30 || i === 31) {
+            networkLoginPage(i === 30 ? "smb" : "nfs")
+            return
+        }
+        if (i === 32) {
+            metadataUI.start()
+            return
+        }
         if (i >= 26 && i <= 28) {
             maintenanceUI.start(i === 26 ? "backup" : i === 27 ? "restore" : "updates")
             return
@@ -1275,11 +1320,15 @@ Window {
         }
         if (playback && !nativeBusy && !hub.activeExternal && !returnPrompt && tvPlayer.dismissTopLayer())
             return
+        if (metadataUI.active) {
+            metadataUI.dismiss()
+            return
+        }
         if (maintenanceUI.active) {
             maintenanceUI.dismiss()
             return
         }
-        for (const dialog of [infoDialog, nextDialog, filterSheet, subtitleSheet, languageSheet, sourcePreferenceSheet, audioDeviceSheet, audioCodecSheet, powerDialog, logoutDialog]) {
+        for (const dialog of [networkLogoutDialog, networkProtocolSheet, infoDialog, nextDialog, filterSheet, subtitleSheet, languageSheet, sourcePreferenceSheet, audioDeviceSheet, audioCodecSheet, powerDialog, logoutDialog]) {
             if (dialog.visible)
                 dialog.reject()
         }
@@ -1332,11 +1381,15 @@ Window {
         startRequested = false
         returnPrompt = false
         nativeBusy = false
+        if (metadataUI.active) {
+            metadataUI.dismiss()
+            return
+        }
         if (maintenanceUI.active) {
             maintenanceUI.dismiss()
             return
         }
-        for (const dialog of [infoDialog, nextDialog, filterSheet, subtitleSheet, languageSheet, sourcePreferenceSheet, audioDeviceSheet, audioCodecSheet, powerDialog, logoutDialog]) {
+        for (const dialog of [networkLogoutDialog, networkProtocolSheet, infoDialog, nextDialog, filterSheet, subtitleSheet, languageSheet, sourcePreferenceSheet, audioDeviceSheet, audioCodecSheet, powerDialog, logoutDialog]) {
             if (dialog.visible)
                 dialog.reject()
         }
@@ -1428,11 +1481,15 @@ Window {
         if (k === Qt.Key_Back) {
             if (repeat)
                 return true
+            if (metadataUI.active) {
+                metadataUI.dismiss()
+                return true
+            }
             if (maintenanceUI.active) {
                 maintenanceUI.dismiss()
                 return true
             }
-            const dialog = [sourcePreferenceSheet, audioDeviceSheet, audioCodecSheet, languageSheet, subtitleSheet, filterSheet, logoutDialog, powerDialog, nextDialog, infoDialog].find(x => x.visible)
+            const dialog = [networkLogoutDialog, networkProtocolSheet, sourcePreferenceSheet, audioDeviceSheet, audioCodecSheet, languageSheet, subtitleSheet, filterSheet, logoutDialog, powerDialog, nextDialog, infoDialog].find(x => x.visible)
             if (dialog) {
                 dialog.reject()
                 return true
@@ -1515,7 +1572,7 @@ Window {
             activateTab(0)
             return true
         }
-        if (mode === "login" || mode === "plexlogin")
+        if (mode === "login" || mode === "plexlogin" || mode === "networklogin")
             return false
         if (k === Qt.Key_Left || k === Qt.Key_Right || k === Qt.Key_Up || k === Qt.Key_Down) {
             move(k === Qt.Key_Left ? -1 : k === Qt.Key_Right ? 1 : 0, k === Qt.Key_Up ? -1 : k === Qt.Key_Down ? 1 : 0)
@@ -1715,6 +1772,8 @@ Window {
             status(msg)
             if (mode === "login")
                 password.text = ""
+            if (mode === "networklogin")
+                networkForm.clearSecret()
         }
         function onSignedIn() {
             pairReturnMode = ""
@@ -1880,12 +1939,12 @@ Window {
         TVNavRail {
             id: navRail
             height: canvas.height
-            visible: !showMarqueePlayer && !["login", "plexlogin", "pair", "plexchoice"].includes(mode)
+            visible: !showMarqueePlayer && !["login", "plexlogin", "networklogin", "pair", "plexchoice"].includes(mode)
             labels: tabs.concat([qsTranslate("Nachtzaal", "Aan-uit")])
             activeTab: tab
             focusedTab: nav
             ownsFocus: zone === "header"
-            readonly property bool railBlocked: maintenanceUI.active || returnPrompt || playerLoading || searchBoard.visible || [infoDialog, nextDialog, filterSheet, subtitleSheet, languageSheet, sourcePreferenceSheet, audioDeviceSheet, audioCodecSheet, powerDialog, logoutDialog].some(dialog => dialog.visible)
+            readonly property bool railBlocked: metadataUI.active || maintenanceUI.active || returnPrompt || playerLoading || searchBoard.visible || [networkLogoutDialog, networkProtocolSheet, infoDialog, nextDialog, filterSheet, subtitleSheet, languageSheet, sourcePreferenceSheet, audioDeviceSheet, audioCodecSheet, powerDialog, logoutDialog].some(dialog => dialog.visible)
             onBrowse: i => {
                 if (hub.pointerCanPreview() && !railBlocked)
                     selectHeader(i, false)
@@ -2050,6 +2109,7 @@ Window {
                 }
             }
             ProviderChoices {
+                networkSources: networkFiles
                 visible: !hub.connected && !busy
                 y: 290
                 current: zone === "empty" ? providerIndex : -1
@@ -2264,6 +2324,7 @@ Window {
                     font.pixelSize: 23
                 }
                 ProviderChoices {
+                    networkSources: networkFiles
                     current: zone === "empty" ? providerIndex : -1
                     onPicked: index => connectProvider(index)
                 }
@@ -2581,6 +2642,23 @@ Window {
                 }
             }
         }
+        NetworkForm {
+            id: networkForm
+            x: 68
+            y: 145
+            width: 850
+            visible: mode === "networklogin" && !showMarqueePlayer
+            kind: networkKind
+            busy: win.busy
+            linked: networkKind === "smb" ? hub.hasSmb === true : hub.hasNfs === true
+            onCancelled: pop()
+            onSubmitted: (url, user, password, protocol) => {
+                win.busy = true
+                hub.networkLogin(networkKind, url, user, password, protocol)
+            }
+            onChooseProtocol: networkProtocolSheet.open(qsTranslate("Nachtzaal", "Protocolversie"), networkForm.protocolLabels, Math.max(0, networkForm.protocolValues.indexOf(networkForm.protocol)))
+            onUnlinkRequested: networkLogoutDialog.open()
+        }
         Text {
             x: 62
             y: 741
@@ -2817,6 +2895,38 @@ Window {
             onErase: eraseSearchText()
             onSearch: submitSearch(searchBoard.query)
             onDismiss: win.dismissSearch()
+        }
+        MetadataSettings {
+            id: metadataUI
+            anchors.fill: parent
+            z: 120
+            backend: hub
+            onClosed: focusRoot()
+        }
+        TVChoices {
+            id: networkProtocolSheet
+            objectName: "networkProtocolSheet"
+            onDismissed: networkForm.protocolFocus()
+            onPicked: at => {
+                networkForm.protocol = networkForm.protocolValues[at] || "auto"
+                networkForm.protocolFocus()
+            }
+        }
+        TVDialog {
+            id: networkLogoutDialog
+            objectName: "networkLogoutDialog"
+            dialogTitle: qsTranslate("Nachtzaal", "Netwerkmap Ontkoppelen") + "?"
+            explanation: qsTranslate("Nachtzaal", "Alleen de lokale koppeling wordt verwijderd. De bestanden op de server blijven behouden.")
+            confirmLabel: qsTranslate("Nachtzaal", "Afmelden")
+            onAccepted: {
+                if (hub.networkLogout(networkKind)) {
+                    shelves = []
+                    memories = ({})
+                    activateTab(0)
+                } else
+                    networkForm.protocolFocus()
+            }
+            onRejected: networkForm.protocolFocus()
         }
         Maintenance {
             id: maintenanceUI

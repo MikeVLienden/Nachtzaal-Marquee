@@ -100,7 +100,7 @@ with (
         return view.property('settingSections').toVariant()[0]['rows']
 
     open_servers()
-    assert [r[0] for r in options()] == [0, 1], options()
+    assert [r[0] for r in options()] == [0, 1, 30, 31], options()
     QTest.keyClick(view, Qt.Key.Key_Return)
     until(lambda: view.property('mode') == 'login', 'Jellyfin menu did not open')
     address = 'http://127.0.0.1:' + str(server.server_port)
@@ -127,7 +127,7 @@ with (
         ('POST', '/Users/AuthenticateWithQuickConnect'),
     ], requests
     open_servers()
-    assert [r[0] for r in options()] == [0, 1], options()
+    assert [r[0] for r in options()] == [0, 1, 30, 31], options()
     assert 'Verbonden' in options()[0][2]
     catalogue = backend.catalogs['jellyfin']
     until(catalogue.path.exists, 'Jellyfin catalogue was not cached')

@@ -64,7 +64,7 @@ Row {
     }
     Text {
         textFormat: Text.PlainText
-        text: (rating.branded ? "" : qsTranslate("Nachtzaal", rating.provider) + " ") + rating.score
+        text: (rating.branded ? "" : rating.compact && rating.provider === "Rotten Tomatoes (OMDb)" ? "RT (OMDb) " : rating.compact && rating.provider === "Rotten Tomatoes" ? "RT " : qsTranslate("Nachtzaal", rating.provider) + " ") + rating.score
         color: "#faf8fa"
         font.pixelSize: rating.compact ? 14 : 18
         font.bold: true

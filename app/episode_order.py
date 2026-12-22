@@ -15,7 +15,7 @@ def next_episode(catalog, episode_id):
     """Use server IDs, never a title search or a mixed 'continue watching' shelf."""
     episode_id = quoteid(episode_id)
     plex = catalog.kind == 'plex'
-    prefix = 'p_' if plex else 'j_'
+    prefix = {'plex': 'p_', 'jellyfin': 'j_', 'smb': 's_', 'nfs': 'n_'}[catalog.kind]
     read = catalog.c.detail_native if plex else catalog.c.detail
     item = read(episode_id, timeout=4)
     if (item.get('type') if plex else item.get('Type')) != ('episode' if plex else 'Episode'):
@@ -78,7 +78,7 @@ def season_episodes(catalog, episode_id):
     """Use the selected source's season endpoint, including season-zero specials."""
     episode_id = quoteid(episode_id)
     plex = catalog.kind == 'plex'
-    prefix = 'p_' if plex else 'j_'
+    prefix = {'plex': 'p_', 'jellyfin': 'j_', 'smb': 's_', 'nfs': 'n_'}[catalog.kind]
     read = catalog.c.detail_native if plex else catalog.c.detail
     item = read(episode_id, timeout=4)
     if (item.get('type') if plex else item.get('Type')) != ('episode' if plex else 'Episode'):

@@ -184,7 +184,6 @@ with tempfile.TemporaryDirectory() as work:
         key(Qt.Key_Escape)
         assert w.property('zone') == 'settingsRows' and w.property('pos') == 0
         key(Qt.Key_Down)
-        key(Qt.Key_Down)
         assert w.property('pos') == 1
         key(Qt.Key_Return)
         assert w.property('mode') == 'plexlogin' and b.pin_calls == 0
@@ -243,6 +242,8 @@ with tempfile.TemporaryDirectory() as work:
             tick()
             assert_server_rows(False)
             key(Qt.Key_Down)
+            assert w.property('pos') == 2  # SMB is available even with one account
+            key(Qt.Key_Up)
             assert w.property('pos') == 1
             w.settingsAction(2)
             tick()

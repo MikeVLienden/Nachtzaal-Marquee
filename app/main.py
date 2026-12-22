@@ -23,6 +23,7 @@ from .refresh_rate import stream_rate
 from .remote import Receiver
 from .subtitles import Track, parse
 from .quality import resolve as resolve_quality
+from .network_files import NetworkCatalogue, FileRelay, NETWORK, PREFIX, provider_for, config_for
 from .quality_preview import LatestPreview, read_preview
 from .episode_order import next_episode, season_episodes
 from .intro_segments import intro_segments
@@ -94,6 +95,7 @@ class Backend(QObject):
         self.focusLock = threading.Lock()
         self.mediaScreenActive = False
         self.playReq = 0
+        self._network_playback = None
         self.receiver = Receiver(self)
         self.receiver.requested.connect(self.remote_home)
         self.receiver.searchRequested.connect(self.remote_search)
@@ -141,6 +143,16 @@ class Backend(QObject):
                 self.plexSession = session
         except (ValueError, OSError):
             notes.append(self.message('De Plex-koppeling kon niet veilig worden geopend. Koppel Plex opnieuw.'))
+        for provider in sorted(NETWORK):
+            data = self.prefs.get(provider)
+            if data:
+                try:
+                    self._connectNetwork(
+                        NetworkCatalogue(provider, data, self.cfg.parent, metadata=self._metadataConfig())
+                    )
+                except (ValueError, OSError, UserMessage) as error:
+                    log_failure('login', error, provider=provider)
+                    notes.append(self.message('De netwerkmap kon niet veilig worden geopend. Koppel opnieuw.'))
         self.note = ' '.join(notes)
         self.refreshing = False
         self.reports = queue.Queue()
@@ -226,6 +238,8 @@ class Backend(QObject):
         return error_message(self.interfaceLanguage, error, fallback)
 
     def _record_diagnostic(self, tag, msg):
+        if tag == 'play':
+            self._releaseNetworkPlayback()
         if tag == 'plexChoice':
             # Match canonical provider outcomes, not fragments of Dutch text.
             outcomes = {
@@ -336,6 +350,7 @@ class Backend(QObject):
             self.pads.active = False
 
     def remote_search(self, query):
+        self._releaseNetworkPlayback()
         self.playReq += 1
         self.searchRequested.emit(query)
         self.nudgeFocus()
@@ -355,7 +370,13 @@ class Backend(QObject):
             if self.playing:
                 self._endPlayback()
 
+    def _releaseNetworkPlayback(self):
+        if self._network_playback is not None:
+            self._network_playback.playback_active.clear()
+            self._network_playback = None
+
     def _endPlayback(self):
+        self._releaseNetworkPlayback()
         beta_log.emit('playback.state', state='stopped')
         self.playing = None
         self.subid += 1
@@ -392,6 +413,7 @@ class Backend(QObject):
 
     @Slot()
     def cancelPendingPlay(self):
+        self._releaseNetworkPlayback()
         self.playReq += 1
         self.cadence.release()
 
@@ -418,7 +440,9 @@ class Backend(QObject):
                 break
             c, event, data = job
             try:
-                if isinstance(c, Plex):
+                if isinstance(c, NetworkCatalogue):
+                    c.report(data['ItemId'], event, data['PositionTicks'])
+                elif isinstance(c, Plex):
                     c.json(
                         '/:/timeline',
                         {
@@ -435,7 +459,15 @@ class Backend(QObject):
                 else:
                     c.json('/Sessions/Playing' + event, data=data, timeout=5)
             except Exception as error:
-                log_failure('progress', error, provider='plex' if isinstance(c, Plex) else 'jellyfin')
+                log_failure(
+                    'progress',
+                    error,
+                    provider=c.kind
+                    if isinstance(c, NetworkCatalogue)
+                    else 'plex'
+                    if isinstance(c, Plex)
+                    else 'jellyfin',
+                )
 
     def _replaceCatalogue(self, provider, client):
         previous = self.catalogs.get(provider)
@@ -469,6 +501,133 @@ class Backend(QObject):
         self.relays['plex'] = Relay(c)
         self.epoch += 1
         self.changed.emit()
+
+    @Property(bool, constant=True)
+    def networkFilesAvailable(self):
+        return True
+
+    @Property(bool, notify=changed)
+    def hasSmb(self):
+        return 'smb' in self.catalogs
+
+    @Property(bool, notify=changed)
+    def hasNfs(self):
+        return 'nfs' in self.catalogs
+
+    def _metadataConfig(self):
+        value = self.prefs.get('fileMetadata') or {}
+        if not isinstance(value, dict):
+            return {}
+        key = value.get('key')
+        return dict(provider='omdb', key=key) if value.get('provider') == 'omdb' and isinstance(key, str) else {}
+
+    @Property(str, notify=changed)
+    def smbMetadataProvider(self):
+        return self._metadataConfig().get('provider', 'none')
+
+    @Property(bool, notify=changed)
+    def smbMetadataKeyConfigured(self):
+        return bool(self._metadataConfig().get('key'))
+
+    @Slot(str, str, result=bool)
+    def setSmbMetadata(self, provider, key):
+        if provider not in ('none', 'omdb'):
+            return False
+        key = key.strip() or self._metadataConfig().get('key', '')
+        if provider == 'omdb' and not re.fullmatch(r'[A-Za-z0-9]{4,64}', key):
+            self.failed.emit('preferences', self.message('Vul een geldige OMDb API-sleutel in.'))
+            return False
+        values = dict(provider=provider, key=key if provider == 'omdb' else '')
+        if not self.setPref('fileMetadata', values):
+            return False
+        cleaned = True
+        for kind in NETWORK:
+            if kind in self.catalogs:
+                try:
+                    self.catalogs[kind].set_metadata(values)
+                except OSError as error:
+                    cleaned = False
+                    log_failure('catalogue-refresh', error, provider=kind)
+        if not cleaned:
+            self.failed.emit(
+                'preferences',
+                self.message('De metadata-instelling is opgeslagen, maar de oude cache kon niet worden gewist.'),
+            )
+        return cleaned
+
+    @Slot(str, result='QVariantMap')
+    def networkSettings(self, provider):
+        if provider not in NETWORK:
+            return {}
+        cat = self.catalogs.get(provider)
+        if cat is None:
+            return {}
+        # Return only non-secret fields. Explicitly re-enter password on changes.
+        return {k: cat.config[k] for k in ('url', 'user', 'protocol') if k in cat.config}
+
+    def _connectNetwork(self, cat, new_relay=None):
+        provider = cat.kind
+        new_relay = new_relay or FileRelay(cat)
+        previous = self.catalogs.get(provider)
+        relay = self.relays.get(provider)
+        if relay:
+            relay.close()
+        if previous:
+            try:
+                previous.discard()
+            except OSError as error:
+                log_failure('logout-cache', error, provider=provider)
+        self.catalogs[provider] = cat
+        self.relays[provider] = new_relay
+        self.epoch += 1
+        self.changed.emit()
+        beta_log.emit('account.state', provider=provider, state='linked')
+
+    @Slot(str, str, str, str, str)
+    def networkLogin(self, provider, url, user, password, protocol):
+        if provider not in NETWORK:
+            return
+        self.cancelPair()
+        pid = self.pair_id
+
+        def work():
+            config = config_for(provider, dict(url=url, user=user, password=password, protocol=protocol))
+            probe = NetworkCatalogue(provider, config, self.cfg.parent)
+            try:
+                probe.check()
+            except PermissionError:
+                raise UserMessage('Geen toegang voor deze gebruiker.') from None
+            finally:
+                # A cancelled/late login result owns no open native NFS context,
+                # and no worker-created catalogue can retain obsolete metadata settings.
+                try:
+                    probe.discard(remove_cache=False)
+                except OSError as error:
+                    log_failure('login', error, provider=provider)
+            return config
+
+        def ok(config):
+            cat = NetworkCatalogue(provider, config, self.cfg.parent, metadata=self._metadataConfig())
+            try:
+                relay = FileRelay(cat)
+            except Exception:
+                cat.discard(remove_cache=False)
+                raise
+            if not self.setPref(provider, cat.config, tag='login'):
+                relay.close()
+                cat.discard(remove_cache=False)
+                return
+            self._connectNetwork(cat, relay)
+            self.signedIn.emit()
+
+        self.async_('login', work, ok, lambda: self.pair_id == pid)
+
+    @Slot(str, result=bool)
+    def networkLogout(self, provider):
+        if provider not in NETWORK or not self.setPref(provider, {}, tag='logout'):
+            return False
+        self._detachCatalogue(provider)
+        return True
 
     @Property(str, constant=True)
     def appVersion(self):
@@ -1014,8 +1173,7 @@ class Backend(QObject):
 
             def ref(pair):
                 try:
-                    pair[1].refresh()
-                    return True
+                    return pair[1].refresh() is not False
                 except Exception as error:
                     log_failure('catalogue-refresh', error, provider=pair[0])
                     return False
@@ -1052,7 +1210,7 @@ class Backend(QObject):
 
         def job():
             if section == 'children':
-                kind = 'plex' if id.startswith('p_') else 'jellyfin'
+                kind = provider_for(id)
                 cat = catalogs.get(kind)
                 if cat is None:
                     raise UserMessage('De gekozen bron is niet beschikbaar.')
@@ -1083,6 +1241,8 @@ class Backend(QObject):
                                     Recursive='true', IncludeItemTypes='Episode', SearchTerm=search, Limit=120
                                 ).get('Items', [])
                             )
+                        elif kind in NETWORK:
+                            matches += cat.episodes(search)
                         else:
                             matches += cat.c.convert(
                                 [
@@ -1113,8 +1273,21 @@ class Backend(QObject):
 
     @Slot(str, str, str, 'QVariantList')
     def previewQuality(self, ticket, id, kind, copies):
-        if not ticket or kind not in ('Movie', 'Episode', 'Series') or not id.startswith(('p_', 'j_')):
+        if not ticket or kind not in ('Movie', 'Episode', 'Series') or not provider_for(id):
             self.previews.cancel()
+            return
+        if provider_for(id) in NETWORK:
+            self.previews.cancel()
+            cat = self.catalogs.get(provider_for(id))
+            if cat:
+                try:
+                    row = cat.row(id[2:])
+                    self.previewReady.emit(
+                        ticket,
+                        dict(scope='Kwaliteit niet vermeld', labels=[], facts=dict(ratings=row.get('scores', {}))),
+                    )
+                except UserMessage:
+                    pass
             return
         ids = tuple(dict.fromkeys([id] + [str(x) for x in copies[:5] if str(x).startswith(('p_', 'j_'))]))
         epoch = self.epoch
@@ -1211,7 +1384,7 @@ class Backend(QObject):
 
     @Slot(int, str)
     def lookupNextEpisode(self, ticket, id):
-        src = 'plex' if id.startswith('p_') else 'jellyfin' if id.startswith('j_') else ''
+        src = provider_for(id)
         catalog = self.catalogs.get(src)
         if not catalog:
             return
@@ -1231,7 +1404,7 @@ class Backend(QObject):
 
     @Slot(int, str)
     def lookupEpisodeShelf(self, ticket, id):
-        src = 'plex' if id.startswith('p_') else 'jellyfin' if id.startswith('j_') else ''
+        src = provider_for(id)
         catalog = self.catalogs.get(src)
         if not catalog:
             self.episodeShelfReady.emit(ticket, [])
@@ -1278,15 +1451,19 @@ class Backend(QObject):
         return getattr(self, 'requestedSubtitle', {})
 
     def _prepare_with_subtitle(self, id, hints, key, software):
+        self._releaseNetworkPlayback()
         self.requestedSubtitle = {}
         self.pendingLaunch = None
         self.playReq += 1
         req = self.playReq
-        src = 'plex' if id.startswith('p_') else 'jellyfin'
+        src = provider_for(id)
         started = time.monotonic() if beta_log.enabled() else None
         mode = getattr(self, 'beta_player_mode', 'qt')
         beta_log.emit('playback.request', provider=src, mode=mode)
-        catalogs = dict(self.catalogs)
+        if src in NETWORK:
+            self._prepareNetwork(id, req, started, mode)
+            return
+        catalogs = {kind: cat for kind, cat in self.catalogs.items() if kind not in NETWORK}
         relays = dict(self.relays)
         preference = self.cataloguePreference
         preferred_source = self.preferred
@@ -1406,6 +1583,39 @@ class Backend(QObject):
 
         self.async_('play', work, ok, lambda: req == self.playReq)
 
+    def _prepareNetwork(self, id, req, started, mode):
+        src = provider_for(id)
+        cat, relay = self.catalogs.get(src), self.relays.get(src)
+        if not cat or not relay:
+            self.failed.emit('play', self.message('De gekozen bron is niet beschikbaar.'))
+            return
+        rid = quoteid(id[2:])
+
+        def ok(row):
+            url = relay.url('play', rid)
+            if not url:
+                self.failed.emit('play', self.message('De gekozen bron is niet beschikbaar.'))
+                return
+            self.playing = (cat, dict(ItemId=rid))
+            self.trackInfo = {}
+            self.externalTracks = []
+            self.subid += 1
+            self.sub = Track([])
+            self.resolvedPlaybackId = id
+            self.selectedQuality = src.upper()
+            self.sourceCadence = (url, 0)
+            self.sdrSource = (url, False)
+            if started is not None:
+                beta_log.emit(
+                    'playback.resolved', provider=src, mode=mode, ms=round((time.monotonic() - started) * 1000)
+                )
+            self.changed.emit()
+            self.playReady.emit(url, row['title'], 0)
+
+        self._network_playback = cat
+        cat.playback_active.set()
+        self.async_('play', lambda: cat.available(rid), ok, lambda: req == self.playReq)
+
     @Slot(result='QVariantList')
     def extraTracks(self):
         return [t for t, _ in self.externalTracks]
@@ -1452,7 +1662,7 @@ class Backend(QObject):
             c, p = self.playing
             beta_log.emit(
                 'playback.report',
-                provider='plex' if isinstance(c, Plex) else 'jellyfin',
+                provider=c.kind if isinstance(c, NetworkCatalogue) else 'plex' if isinstance(c, Plex) else 'jellyfin',
                 state='stopped' if event == '/Stopped' else ('progress' if event == '/Progress' else 'started'),
             )
             self.reports.put((c, event, dict(p, PositionTicks=max(0, ms) * 10000, IsPaused=paused)))
@@ -1564,6 +1774,7 @@ class Backend(QObject):
 
     def close(self):
         beta_log.emit('app.stop')
+        self._releaseNetworkPlayback()
         self.sdrOutput.route(False, None, None)
         self.pendingLaunch = None
         self.cadence.release()
@@ -1572,6 +1783,9 @@ class Backend(QObject):
             self.pads.close()
         for r in self.relays.values():
             r.close()
+        for kind, cat in self.catalogs.items():
+            if kind in NETWORK and cat:
+                cat.discard(remove_cache=False)
         self.reports.put(None)
 
 

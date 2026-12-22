@@ -127,7 +127,7 @@ Item {
             Row {
                 id: posterRatings
                 objectName: "posterRatings"
-                visible: imdb.visible || tomatoes.visible || popcorn.visible || jellyfinScore.visible || jellyfinCritics.visible
+                visible: imdb.visible || tomatoes.visible || popcorn.visible || jellyfinScore.visible || jellyfinCritics.visible || omdbTomatoes.visible || localTomatoes.visible || localTvdb.visible
                 // Jellyfin scores fill in only for titles without any Plex score, so a card never mixes sources.
                 readonly property bool plexScored: ["IMDb", "RT critici", "RT publiek"].some(k => c.hasScore(k))
                 x: 8
@@ -138,7 +138,7 @@ Item {
                 scale: Math.min(0.7, availableWidth / Math.max(1, implicitWidth))
                 // Rotten Tomatoes first (critics above audience), IMDb in the second column.
                 Column {
-                    visible: tomatoes.visible || popcorn.visible
+                    visible: tomatoes.visible || popcorn.visible || omdbTomatoes.visible || localTomatoes.visible
                     spacing: 3
                     ScorePill {
                         id: tomatoes
@@ -148,10 +148,26 @@ Item {
                         id: popcorn
                         provider: "RT publiek"
                     }
+                    ScorePill {
+                        id: omdbTomatoes
+                        provider: "Rotten Tomatoes (OMDb)"
+                    }
+                    ScorePill {
+                        id: localTomatoes
+                        provider: "Rotten Tomatoes"
+                    }
                 }
-                ScorePill {
-                    id: imdb
-                    provider: "IMDb"
+                Column {
+                    spacing: 3
+                    visible: imdb.visible || localTvdb.visible
+                    ScorePill {
+                        id: imdb
+                        provider: "IMDb"
+                    }
+                    ScorePill {
+                        id: localTvdb
+                        provider: "TVDb"
+                    }
                 }
                 // Jellyfin has no IMDb column: critics above audience, top left.
                 Column {
