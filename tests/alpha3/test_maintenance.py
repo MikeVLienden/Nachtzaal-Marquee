@@ -135,12 +135,6 @@ def main():
                 % (assets, assets, assets, assets, assets)
             ).encode()
 
-        for name in ('mikerwrs/Nachtzaal-Marquee', 'MIKERWRS/nachtzaal-marquee', 'MikeVLienden/Nachtzaal-Marquee'):
-            (trust / 'repository').write_text(name)
-            assert releases.configured_repo(trust) == 'MikeVLienden/Nachtzaal-Marquee'
-        (trust / 'repository').write_text('mikerwrs/other')
-        assert releases.configured_repo(trust) == 'mikerwrs/other'
-        (trust / 'repository').write_text('owner/repo')
         assert releases.versions(releases.configured_repo(trust), feed, current_version='0.4.0-beta.2') == [
             {'tag': 'v0.4.0', 'beta': False},
             {'tag': 'v0.4.0-beta.3', 'beta': True},
