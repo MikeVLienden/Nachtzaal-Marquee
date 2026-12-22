@@ -11,6 +11,9 @@ notices and credits are retained.
 
 For development, install `requirements-test.txt` in a Python virtual environment
 and run `python3 run-tests.py`. Use `--no-media` if FFmpeg is unavailable.
+Run `python3 run-lint.py` for Python, QML, indentation and whitespace checks.
+Formatting is configured through `pyproject.toml` and `.qmlformat.ini`; both use
+four spaces rather than tab characters.
 App release versions use tags such as `v0.4.0-beta.2`, with beta builds marked
 as prereleases. Publish both signed app assets described in the Beta 2 guide
 for the release to appear in the Marquee updater.

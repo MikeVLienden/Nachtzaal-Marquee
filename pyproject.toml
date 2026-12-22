@@ -1,0 +1,16 @@
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+indent-width = 4
+extend-exclude = [".venv"]
+
+[tool.ruff.lint]
+# Start with correctness and indentation checks. The existing compact modules can
+# be migrated to the formatter separately without hiding functional changes in a
+# repository-wide formatting commit.
+select = ["E9", "F63", "F7", "F82", "W191"]
+
+[tool.ruff.format]
+indent-style = "space"
+quote-style = "single"
+line-ending = "lf"

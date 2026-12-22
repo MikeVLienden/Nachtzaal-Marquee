@@ -2,7 +2,6 @@ import QtQuick
 import QtQml.Models
 import QtQuick.Window
 import QtQuick.Controls
-import QtQuick.Layouts
 import QtMultimedia
 Window {
  id: win; title:"Marquee"; objectName:"marqueeWindow"; width:1280;height:720; minimumWidth:720;minimumHeight:405; color:"black"; visible:true; visibility:windowed ? Window.Windowed:Window.FullScreen

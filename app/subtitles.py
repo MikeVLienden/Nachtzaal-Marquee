@@ -101,6 +101,7 @@ def _timed_cues(data):
         if re.match(r'^(?:NOTE|STYLE|REGION)(?:\s|$)', lines[0]):
             continue
         start = None
+        beg = end = 0
         for i, line in enumerate(lines):
             timing = _TIMING.match(line)
             if not timing:
