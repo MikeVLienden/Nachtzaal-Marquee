@@ -1,4 +1,5 @@
 """Ensure app error classifications and logs never reveal media account data."""
+
 import contextlib
 import errno
 import io
@@ -29,23 +30,25 @@ class FailureDiagnosticsTest(unittest.TestCase):
         ):
             with self.subTest(expected=expected):
                 self.assertEqual(failure_category(error), expected)
-                if isinstance(error,urllib.error.HTTPError):error.close()
+                if isinstance(error, urllib.error.HTTPError):
+                    error.close()
 
     def test_log_keeps_coordinates_but_not_payload_or_full_path(self):
         log = io.StringIO()
         # A reviewed application frame belongs in the trace, but not its source
         # line, neighboring lines, arguments, or the full path to the checkout.
-        fake_path = log_failure.__code__.co_filename.replace('diagnostics.py','mock_worker.py')
+        fake_path = log_failure.__code__.co_filename.replace('diagnostics.py', 'mock_worker.py')
         worker = compile(
             "def remote_work():\n    raise KeyError('https://secret-host/?token=PRIVATE_TOKEN')\nremote_work()\n",
-            fake_path, 'exec',
+            fake_path,
+            'exec',
         )
         with contextlib.redirect_stderr(log):
             try:
                 exec(worker, {})
             except KeyError as error:
                 log_failure('browse', error, provider='plex')
-                log_failure('https://secret-host/',error,provider='PRIVATE_TOKEN')
+                log_failure('https://secret-host/', error, provider='PRIVATE_TOKEN')
         output = log.getvalue()
         self.assertIn('operation=browse provider=plex category=internal type=KeyError', output)
         self.assertIn('mock_worker.py:2:remote_work', output)

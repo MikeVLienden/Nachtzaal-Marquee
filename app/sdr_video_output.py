@@ -4,6 +4,7 @@ Hardware decode, 10-bit samples, subtitles and the existing HDMI lease stay
 intact. This only re-packs the affected two-plane decoder output into the
 three-plane layout the Qt software-decoded path uses on the same display.
 """
+
 import ctypes as C
 import functools
 from pathlib import Path
@@ -25,32 +26,53 @@ def prefers_planar_sdr(choice):
     video = choice.video
     if not 0 < stream_rate(choice.streams, False) <= 30:
         return False  # no unmeasured high-rate or explicitly variable-rate processing
-    if not (choice.provider == "jellyfin" and video.hdr == "SDR" and not video.dv_only
-            and video.codec in {"hevc", "h265", "hvc1", "hev1"} and video.depth == 10
-            and 0 < video.width <= 1920 and 0 < video.height <= 1080):
+    if not (
+        choice.provider == 'jellyfin'
+        and video.hdr == 'SDR'
+        and not video.dv_only
+        and video.codec in {'hevc', 'h265', 'hvc1', 'hev1'}
+        and video.depth == 10
+        and 0 < video.width <= 1920
+        and 0 < video.height <= 1080
+    ):
         return False
-    stream = next((s for s in choice.streams if s.get("Type") == "Video"
-                   and not s.get("IsAttachedPic") and not s.get("IsExternal")), {})
-    missing = {"", "unknown", "unspecified", "n/a", "reserved"}
-    return (str(stream.get("VideoRangeType") or "").strip().lower() == "sdr"
-            and not stream.get("IsDolbyVision") and not stream.get("DvProfile")
-            and all(str(stream.get(k) or "").strip().lower() in missing
-                    for k in ("ColorSpace", "ColorPrimaries", "ColorTransfer")))
+    stream = next(
+        (
+            s
+            for s in choice.streams
+            if s.get('Type') == 'Video' and not s.get('IsAttachedPic') and not s.get('IsExternal')
+        ),
+        {},
+    )
+    missing = {'', 'unknown', 'unspecified', 'n/a', 'reserved'}
+    return (
+        str(stream.get('VideoRangeType') or '').strip().lower() == 'sdr'
+        and not stream.get('IsDolbyVision')
+        and not stream.get('DvProfile')
+        and all(
+            str(stream.get(k) or '').strip().lower() in missing
+            for k in ('ColorSpace', 'ColorPrimaries', 'ColorTransfer')
+        )
+    )
 
 
 def _affected_frame(frame):
     fmt = frame.surfaceFormat()
-    return (frame.isValid() and fmt.pixelFormat() == Pixel.Format_P010
-            and 0 < fmt.frameWidth() <= 1920 and 0 < fmt.frameHeight() <= 1080
-            and not (fmt.frameWidth() % 2 or fmt.frameHeight() % 2)
-            and fmt.colorSpace() == Color.ColorSpace_Undefined
-            and fmt.colorTransfer() == Transfer.ColorTransfer_Unknown
-            and fmt.colorRange() == Range.ColorRange_Video)
+    return (
+        frame.isValid()
+        and fmt.pixelFormat() == Pixel.Format_P010
+        and 0 < fmt.frameWidth() <= 1920
+        and 0 < fmt.frameHeight() <= 1080
+        and not (fmt.frameWidth() % 2 or fmt.frameHeight() % 2)
+        and fmt.colorSpace() == Color.ColorSpace_Undefined
+        and fmt.colorTransfer() == Transfer.ColorTransfer_Unknown
+        and fmt.colorRange() == Range.ColorRange_Video
+    )
 
 
 @functools.lru_cache(maxsize=1)
 def _load_scaler():
-    if not sys.platform.startswith("linux") or sys.byteorder != "little":
+    if not sys.platform.startswith('linux') or sys.byteorder != 'little':
         return None
     # Use the same libraries as the pinned Qt wheel, not arbitrary system
     # FFmpeg versions or environment-selected paths. A missing wheel library
@@ -59,11 +81,11 @@ def _load_scaler():
     try:
         # Resolve pixel names through swscale's own avutil dependency. Qt
         # has already initialized its multimedia backend by this point.
-        sw = C.CDLL(str(lib / "libswscale.so"))
+        sw = C.CDLL(str(lib / 'libswscale.so'))
         fmt = sw.av_get_pix_fmt
         fmt.argtypes = [C.c_char_p]
         fmt.restype = C.c_int
-        src, dst = (fmt(n) for n in (b"p010le", b"yuv420p10le"))
+        src, dst = (fmt(n) for n in (b'p010le', b'yuv420p10le'))
         if min(src, dst) < 0:
             return None
         sw.sws_getContext.argtypes = [C.c_int] * 7 + [C.c_void_p] * 3
@@ -71,8 +93,13 @@ def _load_scaler():
         sw.sws_freeContext.argtypes = [C.c_void_p]
         sw.sws_freeContext.restype = None
         sw.sws_scale.argtypes = [
-            C.c_void_p, C.POINTER(C.c_void_p), C.POINTER(C.c_int), C.c_int, C.c_int,
-            C.POINTER(C.c_void_p), C.POINTER(C.c_int),
+            C.c_void_p,
+            C.POINTER(C.c_void_p),
+            C.POINTER(C.c_int),
+            C.c_int,
+            C.c_int,
+            C.POINTER(C.c_void_p),
+            C.POINTER(C.c_int),
         ]
         sw.sws_scale.restype = C.c_int
         return sw, src, dst
@@ -82,13 +109,13 @@ def _load_scaler():
 
 def _planes(frame, widths, heights):
     if frame.planeCount() != len(widths):
-        raise ValueError("unexpected number of video planes")
+        raise ValueError('unexpected number of video planes')
     pointers, strides, owners = (C.c_void_p * 4)(), (C.c_int * 4)(), []
     for i, (row_bytes, rows) in enumerate(zip(widths, heights)):
         stride = frame.bytesPerLine(i)
         data = frame.bits(i)
         if stride < row_bytes or data is None or min(len(data), frame.mappedBytes(i)) < stride * rows:
-            raise ValueError("invalid video plane")
+            raise ValueError('invalid video plane')
         # Keep the exported buffer objects alive until sws_scale has returned.
         owners.append(C.c_uint8.from_buffer(data))
         pointers[i] = C.addressof(owners[-1])
@@ -98,6 +125,7 @@ def _planes(frame, widths, heights):
 
 class PlanarConverter:
     """Bit-exact unscaled P010-to-planar repack; no YUV/RGB colour conversion."""
+
     def __init__(self):
         self.api = _load_scaler()
         self.ctx = None
@@ -143,8 +171,8 @@ class PlanarConverter:
             if not destination.map(QVideoFrame.MapMode.WriteOnly):
                 return source
             try:
-                ip, il, keep_in = _planes(source, (2*w, 2*w), (h, h//2))
-                op, ol, keep_out = _planes(destination, (2*w, w, w), (h, h//2, h//2))
+                ip, il, keep_in = _planes(source, (2 * w, 2 * w), (h, h // 2))
+                op, ol, keep_out = _planes(destination, (2 * w, w, w), (h, h // 2, h // 2))
                 if sw.sws_scale(self.ctx, ip, il, 0, h, op, ol) != h:
                     return source
             finally:
@@ -171,7 +199,9 @@ class PlanarOutput(QObject):
     VideoOutput sink stays caption-free; setVideoFrame stamps its own empty
     subtitle onto the shared handle, including on the hardware/texture path.
     """
+
     caption = Signal(str)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self._converter = None
@@ -187,13 +217,13 @@ class PlanarOutput(QObject):
             last_input.subtitleTextChanged.disconnect(self._subtitle)
             last_input.deleteLater()
         if last_output is not None:
-            last_output.setSubtitleText("")
+            last_output.setSubtitleText('')
             last_output.setVideoFrame(QVideoFrame())
         if self._converter is not None:
             self._converter.close()
         self._overlay = overlay
         self._planar = False
-        self.caption.emit("")
+        self.caption.emit('')
         if not isinstance(display, QVideoSink):
             return direct
         if requested:
@@ -205,7 +235,7 @@ class PlanarOutput(QObject):
         self._output = display
         self._input = QVideoSink(self)
         if overlay:
-            display.setSubtitleText("")
+            display.setSubtitleText('')
             # Preserve the decoder's texture interop; never map an ordinary
             # frame or change colour metadata just to render captions.
             if not self._planar and display.rhi() is not None:
@@ -223,7 +253,7 @@ class PlanarOutput(QObject):
         self._output.setVideoFrame(converted)
         if converted is not frame and not self._logged:
             self._logged = True
-            print("MarqueeVideo untagged-sdr-p010-planar", flush=True)
+            print('MarqueeVideo untagged-sdr-p010-planar', flush=True)
 
     @Slot(str)
     def _subtitle(self, text):

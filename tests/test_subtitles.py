@@ -1,4 +1,5 @@
 """Public text boundary: native Qt ASS payloads and server-transcoded files."""
+
 import unittest
 from app.subtitles import Track, parse, styled_caption
 
@@ -25,12 +26,14 @@ class CaptionTests(unittest.TestCase):
     def test_untrusted_markup_is_not_qml(self):
         self.assertEqual(styled_caption('1 < 3 &amp; 8 > 5'), '1 &lt; 3 &amp; 8 &gt; 5')
         self.assertEqual(styled_caption('<v Talker><i>Oui</i><br/>Non</v>'), '<i>Oui</i><br>Non')
-        self.assertEqual(styled_caption('<img src="file:secret">&lt;img&gt;'), '&lt;img src="file:secret"&gt;&lt;img&gt;')
+        self.assertEqual(
+            styled_caption('<img src="file:secret">&lt;img&gt;'), '&lt;img src="file:secret"&gt;&lt;img&gt;'
+        )
         self.assertEqual(styled_caption('<a href="x">ok</a>'), '&lt;a href="x"&gt;ok&lt;/a&gt;')
-        self.assertEqual(styled_caption('<i>' + '雨'*3000), '<i>' + '雨'*1400 + '</i>')
+        self.assertEqual(styled_caption('<i>' + '雨' * 3000), '<i>' + '雨' * 1400 + '</i>')
 
     def test_original_ass_styles_and_metadata(self):
-        data = r'''[Script Info]
+        data = r"""[Script Info]
 Title: not dialogue
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -39,7 +42,7 @@ Dialogue: 0,0:00:00.11,0:00:01.00,Default,,0,0,0,,{\an8}Words, with commas
 Dialogue: 0,0:00:00.20,0:00:03.00,Default,,0,0,0,,{\p1}m 0 0 l 4 5
 Dialogue: 0,0:00:01.01,0:00:02.03,Default,,0,0,0,,{\i1}Second{\i0}\Nline
 [Fonts]
-fontname: ignored'''
+fontname: ignored"""
         self.assertEqual(parse(data), [(110, 1000, 'Words, with commas'), (1010, 2030, '<i>Second</i><br>line')])
 
     def test_webvtt_srt_unseparated_cues_and_bad_times(self):
@@ -52,8 +55,16 @@ fontname: ignored'''
     def test_seek_overlap_and_expiry(self):
         cues = [(100, 1000, 'Sign'), (200, 400, 'A'), (200, 400, 'A'), (400, 500, 'B')]
         track = Track(cues)
-        for t, expected in ((0,''),(200,'Sign<br>A'),(400,'Sign<br>B'),(999,'Sign'),
-                            (1000,''),(250,'Sign<br>A'),(199,'Sign'),(1300,'')):
+        for t, expected in (
+            (0, ''),
+            (200, 'Sign<br>A'),
+            (400, 'Sign<br>B'),
+            (999, 'Sign'),
+            (1000, ''),
+            (250, 'Sign<br>A'),
+            (199, 'Sign'),
+            (1300, ''),
+        ):
             self.assertEqual(track.at(t), expected)
         self.assertEqual(Track([]).at(10), '')
         self.assertEqual(Track([(10, 20, str(i)) for i in range(500)]).at(15), '497<br>498<br>499')

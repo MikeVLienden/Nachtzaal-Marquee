@@ -1,4 +1,5 @@
 """Classify failures and log stack coordinates without recording private data."""
+
 import errno
 import json
 import re
@@ -10,23 +11,57 @@ import urllib.error
 from pathlib import Path
 
 _APP_DIR = str(Path(__file__).resolve().parent)
-_NETWORK_ERRNOS = frozenset(getattr(errno, name) for name in (
-    'ECONNABORTED', 'ECONNREFUSED', 'ECONNRESET', 'EHOSTDOWN', 'EHOSTUNREACH',
-    'ENETDOWN', 'ENETRESET', 'ENETUNREACH', 'ENOTCONN', 'EPIPE', 'ETIMEDOUT',
-) if hasattr(errno, name))
-_OPERATIONS = frozenset({
-    'browse', 'catalogue-initial', 'catalogue-refresh', 'controllers', 'intro',
-    'login', 'logout-cache', 'logout-session', 'pair', 'play', 'plexChoice', 'progress', 'search-episodes',
-    'subs', 'watch',
-})
+_NETWORK_ERRNOS = frozenset(
+    getattr(errno, name)
+    for name in (
+        'ECONNABORTED',
+        'ECONNREFUSED',
+        'ECONNRESET',
+        'EHOSTDOWN',
+        'EHOSTUNREACH',
+        'ENETDOWN',
+        'ENETRESET',
+        'ENETUNREACH',
+        'ENOTCONN',
+        'EPIPE',
+        'ETIMEDOUT',
+    )
+    if hasattr(errno, name)
+)
+_OPERATIONS = frozenset(
+    {
+        'browse',
+        'catalogue-initial',
+        'catalogue-refresh',
+        'controllers',
+        'intro',
+        'login',
+        'logout-cache',
+        'logout-session',
+        'pair',
+        'play',
+        'plexChoice',
+        'progress',
+        'search-episodes',
+        'subs',
+        'watch',
+    }
+)
 _PROVIDERS = frozenset({'plex', 'jellyfin'})
 _SAFE_TYPES = (
-    (urllib.error.HTTPError, 'HTTPError'), (urllib.error.URLError, 'URLError'),
-    (ssl.SSLError, 'SSLError'), (socket.gaierror, 'gaierror'),
-    (TimeoutError, 'TimeoutError'), (ConnectionError, 'ConnectionError'),
-    (json.JSONDecodeError, 'JSONDecodeError'), (KeyError, 'KeyError'),
-    (TypeError, 'TypeError'), (AttributeError, 'AttributeError'),
-    (ValueError, 'ValueError'), (OSError, 'OSError'), (RuntimeError, 'RuntimeError'),
+    (urllib.error.HTTPError, 'HTTPError'),
+    (urllib.error.URLError, 'URLError'),
+    (ssl.SSLError, 'SSLError'),
+    (socket.gaierror, 'gaierror'),
+    (TimeoutError, 'TimeoutError'),
+    (ConnectionError, 'ConnectionError'),
+    (json.JSONDecodeError, 'JSONDecodeError'),
+    (KeyError, 'KeyError'),
+    (TypeError, 'TypeError'),
+    (AttributeError, 'AttributeError'),
+    (ValueError, 'ValueError'),
+    (OSError, 'OSError'),
+    (RuntimeError, 'RuntimeError'),
 )
 
 
@@ -40,12 +75,12 @@ def failure_category(error):
         return 'tls', None
     if isinstance(cause, socket.gaierror):
         return 'dns', None
-    if isinstance(cause, TimeoutError) or (
-        isinstance(cause, OSError) and cause.errno == errno.ETIMEDOUT
-    ):
+    if isinstance(cause, TimeoutError) or (isinstance(cause, OSError) and cause.errno == errno.ETIMEDOUT):
         return 'timeout', None
-    if isinstance(error, urllib.error.URLError) or isinstance(cause, ConnectionError) or (
-        isinstance(cause, OSError) and type(cause.errno) is int and cause.errno in _NETWORK_ERRNOS
+    if (
+        isinstance(error, urllib.error.URLError)
+        or isinstance(cause, ConnectionError)
+        or (isinstance(cause, OSError) and type(cause.errno) is int and cause.errno in _NETWORK_ERRNOS)
     ):
         return 'network', None
     if isinstance(error, json.JSONDecodeError):
@@ -81,5 +116,6 @@ def log_failure(operation, error, *, provider=None, category=None):
     print(
         f'MarqueeError operation={operation} provider={provider} category={kind} '
         f'type={error_type}{status_part} traceback={_app_stack(error.__traceback__)}',
-        file=sys.stderr, flush=True,
+        file=sys.stderr,
+        flush=True,
     )

@@ -1,8 +1,10 @@
 """Unix-socket protocol fixture. Test only; not a media decoder."""
+
 import json
 import os
 import socket
 import sys
+
 
 def main():
     path = sys.argv[1]
@@ -21,22 +23,31 @@ def main():
                     if op == 'open':
                         assert msg['url'] == 'http://127.0.0.1:8898/local/part/id'
                         current = session
-                        fields = dict(status='ready', state='stopped', duration_ms=120000,
-                                      position_ms=0, seekable=True, audio_tracks=['Main','Commentary'],
-                                      subtitle_tracks=['English'], audio=0, subtitle=-1)
+                        fields = dict(
+                            status='ready',
+                            state='stopped',
+                            duration_ms=120000,
+                            position_ms=0,
+                            seekable=True,
+                            audio_tracks=['Main', 'Commentary'],
+                            subtitle_tracks=['English'],
+                            audio=0,
+                            subtitle=-1,
+                        )
                     elif session != current:
                         continue
-                    elif op in ('pause','play'):
-                        fields['state'] = {'pause':'paused','play':'playing'}[op]
+                    elif op in ('pause', 'play'):
+                        fields['state'] = {'pause': 'paused', 'play': 'playing'}[op]
                     elif op == 'seek':
                         fields['position_ms'] = msg['position_ms']
-                    elif op in ('audio','subtitle'):
+                    elif op in ('audio', 'subtitle'):
                         fields[op] = msg['track']
                     elif op == 'stop':
                         current = None
                         print('STOP', flush=True)
                         continue
-                    conn.sendall(json.dumps(dict(version=1, session=session, event='state', **fields)).encode()+b'\n')
+                    conn.sendall(json.dumps(dict(version=1, session=session, event='state', **fields)).encode() + b'\n')
+
 
 if __name__ == '__main__':
     main()

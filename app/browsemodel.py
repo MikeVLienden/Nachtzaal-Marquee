@@ -1,4 +1,5 @@
 """Virtualized result set: only decorate rows requested by Qt, not every poster in the catalogue."""
+
 from collections import OrderedDict
 from PySide6.QtCore import QAbstractListModel, QModelIndex, Qt, Property, Signal, Slot
 

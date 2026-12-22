@@ -1,4 +1,5 @@
 """Movie cards: RT column before IMDb on Plex; Jellyfin critics above audience; every score as a percentage."""
+
 import os
 import sys
 import tempfile
@@ -8,8 +9,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 with tempfile.TemporaryDirectory() as work:
-    os.environ.update(QT_QPA_PLATFORM='offscreen', QT_QUICK_BACKEND='software',
-                      XDG_CONFIG_HOME=work, XDG_CACHE_HOME=work)
+    os.environ.update(
+        QT_QPA_PLATFORM='offscreen', QT_QUICK_BACKEND='software', XDG_CONFIG_HOME=work, XDG_CACHE_HOME=work
+    )
     from PySide6.QtCore import QUrl
     from PySide6.QtGui import QGuiApplication
     from PySide6.QtQml import QQmlComponent, QQmlEngine
@@ -30,37 +32,55 @@ with tempfile.TemporaryDirectory() as work:
         yield from item.findChildren(QQuickItem)
 
     def pills(scores, kind='Movie'):
-        tile = component.createWithInitialProperties({
-            'dataRow': {'id': 'x', 'title': 'Film', 'type': kind, 'scores': scores},
-            'showPosterRatings': True, 'width': 240, 'height': 420,
-        })
+        tile = component.createWithInitialProperties(
+            {
+                'dataRow': {'id': 'x', 'title': 'Film', 'type': kind, 'scores': scores},
+                'showPosterRatings': True,
+                'width': 240,
+                'height': 420,
+            }
+        )
         assert tile is not None, component.errorString()
         QTest.qWait(30)
         shown = []
         for item in walk(tile):
             if item.objectName() != 'posterScore' or not item.parentItem().isVisible():
                 continue
-            text = next(x.property('text') for x in walk(item)
-                        if x.metaObject().className().startswith('QQuickText') and x.isVisible()
-                        and x.property('text') not in ('IMDb', 'TMDb'))
-            icon = next((Path(x.property('source').toString()).name for x in walk(item)
-                         if x.objectName() in ('jellyfinScoreMark', 'rottenScoreIcon') and x.isVisible()), '')
+            text = next(
+                x.property('text')
+                for x in walk(item)
+                if x.metaObject().className().startswith('QQuickText')
+                and x.isVisible()
+                and x.property('text') not in ('IMDb', 'TMDb')
+            )
+            icon = next(
+                (
+                    Path(x.property('source').toString()).name
+                    for x in walk(item)
+                    if x.objectName() in ('jellyfinScoreMark', 'rottenScoreIcon') and x.isVisible()
+                ),
+                '',
+            )
             pos = item.parentItem().mapToItem(tile, 0, 0)
             shown.append((item.property('provider'), text, icon, round(pos.x()), round(pos.y())))
         tile.deleteLater()
         return shown
 
     # Jellyfin rows round CommunityRating to one decimal and keep CriticRating as a percentage.
-    jellyfin = jf_rows([{'Id': '1', 'Name': 'Film', 'Type': 'Movie',
-                         'CommunityRating': 7.8123, 'CriticRating': 84.6}])[0]['scores']
+    jellyfin = jf_rows([{'Id': '1', 'Name': 'Film', 'Type': 'Movie', 'CommunityRating': 7.8123, 'CriticRating': 84.6}])[
+        0
+    ]['scores']
     assert jellyfin == {'Critici': '85%', 'Community': '7.8'}, jellyfin
 
     def summary(shown):
         return [(provider, text, icon) for provider, text, icon, *_ in shown]
 
     plex = pills({'IMDb': '7.1', 'RT critici': '90%', 'RT publiek': '81%'})
-    assert summary(plex) == [('RT critici', '90%', 'ScoreTomato.svg'), ('RT publiek', '81%', 'ScorePopcorn.svg'),
-                             ('IMDb', '71%', '')], plex
+    assert summary(plex) == [
+        ('RT critici', '90%', 'ScoreTomato.svg'),
+        ('RT publiek', '81%', 'ScorePopcorn.svg'),
+        ('IMDb', '71%', ''),
+    ], plex
     # RT is the first column (critics above audience); IMDb is the second column.
     tomato, popcorn, imdb = plex
     assert tomato[3] == popcorn[3] < imdb[3] and tomato[4] < popcorn[4] and imdb[4] == tomato[4], plex

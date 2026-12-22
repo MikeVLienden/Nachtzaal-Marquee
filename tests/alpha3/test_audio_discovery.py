@@ -1,4 +1,5 @@
 """Run HDMI discovery with a fake mpv process, without requiring HDMI hardware."""
+
 from pathlib import Path
 import tempfile
 import unittest
@@ -21,18 +22,18 @@ class AudioDiscoveryTest(unittest.TestCase):
     def verify_probe(self, outcomes, expected_count, expected_devices):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
-            script, count = folder / "mpv", folder / "calls"
+            script, count = folder / 'mpv', folder / 'calls'
             script.write_text(
-                "#!/bin/sh\n"
+                '#!/bin/sh\n'
                 f'n=$(cat "{count}" 2>/dev/null || echo 0)\n'
                 f'n=$((n+1)); echo "$n" > "{count}"\n'
-                "case $n in\n" + "".join(f"{n}) {outcome} ;;\n"
-                                          for n, outcome in enumerate(outcomes, 1)) + "esac\n"
+                'case $n in\n' + ''.join(f'{n}) {outcome} ;;\n' for n, outcome in enumerate(outcomes, 1)) + 'esac\n'
             )
             script.chmod(0o700)
-            with patch.multiple(film_os_player, MPV=script, MPV_LOADER=str(script),
-                                AUDIO_CONFIG=folder / "config" / "audio.json"):
-                player = film_os_player.FilmOSPlayer(str(folder / "player.sock"))
+            with patch.multiple(
+                film_os_player, MPV=script, MPV_LOADER=str(script), AUDIO_CONFIG=folder / 'config' / 'audio.json'
+            ):
+                player = film_os_player.FilmOSPlayer(str(folder / 'player.sock'))
                 result = QSignalSpy(player.audioSearchFinished)
                 player.discoverAudioDevices()
                 player.discoverAudioDevices()
@@ -43,14 +44,14 @@ class AudioDiscoveryTest(unittest.TestCase):
                 self.assertEqual(int(count.read_text()), expected_count)
 
     def test_empty_first_scan_waits_for_hdmi(self):
-        self.verify_probe(["echo pulse", DEVICE], 2, 1)
+        self.verify_probe(['echo pulse', DEVICE], 2, 1)
 
     def test_successful_first_scan_is_not_repeated(self):
         self.verify_probe([DEVICE], 1, 1)
 
     def test_no_hdmi_returns_one_empty_result(self):
-        self.verify_probe(["exit 1", "echo pulse"], 2, 0)
+        self.verify_probe(['exit 1', 'echo pulse'], 2, 0)
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     unittest.main()

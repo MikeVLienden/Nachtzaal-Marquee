@@ -14,7 +14,7 @@ Row {
             required property string modelData
             objectName: index === 0 ? "addPlex" : "addJellyfin"
             text: modelData
-            Accessible.name: qsTranslate("Nachtzaal","%1 toevoegen").arg(modelData)
+            Accessible.name: qsTranslate("Nachtzaal", "%1 toevoegen").arg(modelData)
             hoverEnabled: true
             focusPolicy: Qt.NoFocus
             width: 168
@@ -30,7 +30,8 @@ Row {
                 Image {
                     objectName: tile.index === 0 ? "plexMark" : "jellyfinMark"
                     anchors.centerIn: parent
-                    width: 82; height: 82
+                    width: 82
+                    height: 82
                     source: tile.index === 0 ? "AddPlex.svg" : "AddJellyfin.svg"
                     // Keep the 82-unit layout; rasterize the marks for a 4K canvas.
                     sourceSize: Qt.size(256, 256)
@@ -38,9 +39,17 @@ Row {
                 }
                 Rectangle {
                     anchors.right: parent.right
-                    width: 25; height: 25; radius: 13
+                    width: 25
+                    height: 25
+                    radius: 13
                     color: "#3d404a"
-                    Text {anchors.centerIn: parent; text: "+"; color: "white"; font.pixelSize: 20; font.bold: true}
+                    Text {
+                        anchors.centerIn: parent
+                        text: "+"
+                        color: "white"
+                        font.pixelSize: 20
+                        font.bold: true
+                    }
                 }
             }
         }

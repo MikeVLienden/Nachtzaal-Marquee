@@ -3,6 +3,7 @@
 A source-mode acknowledgement says nothing about the sink staying connected.
 Only observe the compositor's advertised outputs; this code never writes a mode.
 """
+
 import re
 
 HDMI = re.compile(r'HDMI-A-[0-9]+\Z')
@@ -19,7 +20,7 @@ class RestoreFlapGuard:
         self.clear()
 
     def clear(self):
-        self.connector = ""
+        self.connector = ''
         self.observed = False
         self.down = False
         self.losses = 0

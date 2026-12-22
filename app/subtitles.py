@@ -3,6 +3,7 @@
 The only markup we emit is our own <i> and <br>. No image, link, style, or
 other raw input is ever passed to the Qt Quick StyledText parser.
 """
+
 import bisect
 import html
 import re
@@ -10,21 +11,37 @@ import re
 _MAX_CUES = 40000
 _MAX_TEXT = 1400
 _MAX_INPUT = 65536
-_TIMING = re.compile(r'^\s*((?:\d{1,4}:)?\d{1,2}:\d{2}[,.]\d{1,3})\s*-->\s*'
-                     r'((?:\d{1,4}:)?\d{1,2}:\d{2}[,.]\d{1,3})(?:\s+.*)?$')
+_TIMING = re.compile(
+    r'^\s*((?:\d{1,4}:)?\d{1,2}:\d{2}[,.]\d{1,3})\s*-->\s*'
+    r'((?:\d{1,4}:)?\d{1,2}:\d{2}[,.]\d{1,3})(?:\s+.*)?$'
+)
 # Match actual override blocks, not normal braces or angle-bracket comparisons.
 _TOKEN = re.compile(
     r'\{[ \t]*\\[^{}\r\n]*\}|\\[Nnh]|'
     r'</?(?:i|b|u|s|font|c|v|lang|ruby|rt|br|span)(?:[\s.][^<>\r\n]*)?/?>|'
-    r'<(?:\d+:)?\d\d:\d\d\.\d{3}>', re.I)
+    r'<(?:\d+:)?\d\d:\d\d\.\d{3}>',
+    re.I,
+)
 _COMMAND = re.compile(r'\\(?:p\s*(\d{1,4})(?!\d)|i\s*([01]?)(?=\\|\s|$)|r)', re.I)
 # Some SRT→ASS or ASS→VTT conversions have already lost the drawing tags.
 # Require the vector grammar (move + path command + coordinate pairs), never
 # suppress a line just because it's long, numerical, or begins with an "m".
 _NUMBER = r'-?\d{1,8}(?:\.\d{1,6})?'
-_PATH = re.compile(r'(?<!\w)[mn]\s+' + _NUMBER + r'\s+' + _NUMBER +
-                   r'(?:\s+[lbspmn]\s+' + _NUMBER + r'\s+' + _NUMBER +
-                   r'(?:\s+' + _NUMBER + r'\s+' + _NUMBER + r')*)+(?:\s+c\b)?')
+_PATH = re.compile(
+    r'(?<!\w)[mn]\s+'
+    + _NUMBER
+    + r'\s+'
+    + _NUMBER
+    + r'(?:\s+[lbspmn]\s+'
+    + _NUMBER
+    + r'\s+'
+    + _NUMBER
+    + r'(?:\s+'
+    + _NUMBER
+    + r'\s+'
+    + _NUMBER
+    + r')*)+(?:\s+c\b)?'
+)
 
 
 def styled_caption(text):
@@ -53,7 +70,7 @@ def styled_caption(text):
 
     pos = 0
     for token in _TOKEN.finditer(text):
-        append(text[pos:token.start()])
+        append(text[pos : token.start()])
         pos = token.end()
         if not remaining:
             break
@@ -107,7 +124,7 @@ def _timed_cues(data):
             if not timing:
                 continue
             if start is not None:
-                last = i - 1 if i > start+1 and lines[i-1].strip().isdigit() else i
+                last = i - 1 if i > start + 1 and lines[i - 1].strip().isdigit() else i
                 yield beg, end, '\n'.join(lines[start:last])
             try:
                 beg, end = millis(timing[1]), millis(timing[2])
@@ -121,7 +138,7 @@ def _timed_cues(data):
 def _ass_cues(data):
     """Read only timed Dialogue events; never render script metadata as text."""
     events = False
-    fields = ['layer','start','end','style','name','marginl','marginr','marginv','effect','text']
+    fields = ['layer', 'start', 'end', 'style', 'name', 'marginl', 'marginr', 'marginv', 'effect', 'text']
     for line in data.splitlines():
         line = line.strip()
         if line.startswith('['):
@@ -133,7 +150,7 @@ def _ass_cues(data):
         if kind.lower() == 'format':
             fields = [f.strip().lower() for f in payload.split(',')]
         elif kind.lower() == 'dialogue' and fields[-1] == 'text':
-            row = dict(zip(fields, payload.split(',', len(fields)-1)))
+            row = dict(zip(fields, payload.split(',', len(fields) - 1)))
             try:
                 yield millis(row['start']), millis(row['end']), row['text']
             except (KeyError, ValueError):
@@ -156,12 +173,14 @@ def parse(data):
 
 class Track:
     """Precompute half-open cue transitions for random seeks and overlapping signs."""
+
     def __init__(self, cues):
         self.starts = []
         self._visible = []
         active = {}
-        events = [(t, entering, i) for i, (beg, end, _) in enumerate(cues)
-                  for t, entering in ((beg, True), (end, False))]
+        events = [
+            (t, entering, i) for i, (beg, end, _) in enumerate(cues) for t, entering in ((beg, True), (end, False))
+        ]
         for t, entering, i in sorted(events):
             if entering:
                 active[i] = cues[i][2]
@@ -183,5 +202,5 @@ class Track:
                 self._visible.append(tuple(reversed(visible)))
 
     def at(self, ms):
-        n = bisect.bisect_right(self.starts, ms)-1
+        n = bisect.bisect_right(self.starts, ms) - 1
         return '<br>'.join(self._visible[n]) if n >= 0 else ''

@@ -1,19 +1,19 @@
-import argparse,json,os,re,sys,threading,uuid,queue,urllib.error
+import argparse, json, os, re, sys, threading, uuid, queue, urllib.error
 from pathlib import Path
-from PySide6.QtCore import QCoreApplication,QObject,Signal,Slot,QUrl,QTimer,QProcess,Qt,Property,QEvent
+from PySide6.QtCore import QCoreApplication, QObject, Signal, Slot, QUrl, QTimer, QProcess, Qt, Property, QEvent
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
-from .core import Client,Relay,account_session,config_path,save_session,load_session,rows,quoteid,TICKS
+from .core import Client, Relay, account_session, config_path, save_session, load_session, rows, quoteid, TICKS
 from .subtitle_choice import plex_text_sidecar, selection as subtitle_selection
 from .person_credits import library_credits, public_profile
-from .launch import resolve,focus_command
+from .launch import resolve, focus_command
 from .input import Pads
-from .catalog import Catalog,merge,filtered,jf_rows,top_audience,purge_caches,ranking_rating
+from .catalog import Catalog, merge, filtered, jf_rows, top_audience, purge_caches, ranking_rating
 from .version import APP_VERSION
 from .browsemodel import CatalogueRows
-from .plex import Plex,safe
-from .pairing import quick,plex_pin,PLEX_CONNECTION_ERRORS
-from .i18n import UserMessage,error_message,message
+from .plex import Plex, safe
+from .pairing import quick, plex_pin, PLEX_CONNECTION_ERRORS
+from .i18n import UserMessage, error_message, message
 from . import playback_ui, profile_backup, releases
 from .pointer import TVPointer
 from .power import FilmOSPower
@@ -21,7 +21,7 @@ from .display_idle import DisplayIdle
 from .refresh_player import PlayerCadence
 from .refresh_rate import stream_rate
 from .remote import Receiver
-from .subtitles import Track,parse
+from .subtitles import Track, parse
 from .quality import resolve as resolve_quality
 from .quality_preview import LatestPreview, read_preview
 from .episode_order import next_episode, season_episodes
@@ -29,131 +29,177 @@ from .intro_segments import intro_segments
 from .sdr_video_output import PlanarOutput, prefers_planar_sdr
 from .diagnostics import failure_category, log_failure
 
-def merge_catalogues(catalogs,field,prefer):
-    return merge([item for cat in catalogs for item in cat.snap.get(field,[])],prefer)
+
+def merge_catalogues(catalogs, field, prefer):
+    return merge([item for cat in catalogs for item in cat.snap.get(field, [])], prefer)
 
 
 class Backend(QObject):
-    homeRequested=Signal();searchRequested=Signal(str);pairCode=Signal(str,str);plexChoices=Signal('QVariantList');homeLoaded=Signal('QVariantList');changed=Signal();content=Signal(str,'QVariantList',str,bool);failed=Signal(str,str);signedIn=Signal();restored=Signal(str);playReady=Signal(str,str,int);childStarted=Signal(str)
-    powerMessage=Signal(str);displayWarning=Signal(str)
-    catalogueReady=Signal(str,QObject)
-    previewReady=Signal(str,'QVariantMap')
-    nextEpisodeReady=Signal(int,'QVariantMap')
-    personReady=Signal(str,"QVariantMap")
-    watchStatusReady=Signal(str,'QVariantMap',str)
-    episodeShelfReady=Signal(int,'QVariantList')
-    introSegmentsReady=Signal(str,'QVariantList')
-    embeddedCaption=Signal(str)
-    maintenanceDone=Signal(str,'QVariantList',str)
-    done=Signal(object)
-    def __init__(self,allow_display=False):
-        super().__init__();self.done.connect(lambda f:f(),Qt.QueuedConnection);self.cfg=config_path();self.note='';self.maintenanceBusy=False;self.releaseChoices=[]
-        try:self.session=account_session(load_session(self.cfg),'jellyfin')
-        except (ValueError,OSError):self.session={};self.note='De sessie kon niet veilig worden geopend. Log opnieuw in.'
-        self.libraryModels={section:CatalogueRows(self.decorate,self) for section in ('films','series')}
-        self.imagePower=FilmOSPower(self);self.imagePower.message.connect(lambda source:self.powerMessage.emit(self.message(source)))
-        self.plexDiagnostic='idle';self.plexPairActive=False
+    homeRequested = Signal()
+    searchRequested = Signal(str)
+    pairCode = Signal(str, str)
+    plexChoices = Signal('QVariantList')
+    homeLoaded = Signal('QVariantList')
+    changed = Signal()
+    content = Signal(str, 'QVariantList', str, bool)
+    failed = Signal(str, str)
+    signedIn = Signal()
+    restored = Signal(str)
+    playReady = Signal(str, str, int)
+    childStarted = Signal(str)
+    powerMessage = Signal(str)
+    displayWarning = Signal(str)
+    catalogueReady = Signal(str, QObject)
+    previewReady = Signal(str, 'QVariantMap')
+    nextEpisodeReady = Signal(int, 'QVariantMap')
+    personReady = Signal(str, 'QVariantMap')
+    watchStatusReady = Signal(str, 'QVariantMap', str)
+    episodeShelfReady = Signal(int, 'QVariantList')
+    introSegmentsReady = Signal(str, 'QVariantList')
+    embeddedCaption = Signal(str)
+    maintenanceDone = Signal(str, 'QVariantList', str)
+    done = Signal(object)
+
+    def __init__(self, allow_display=False):
+        super().__init__()
+        self.done.connect(lambda f: f(), Qt.QueuedConnection)
+        self.cfg = config_path()
+        self.note = ''
+        self.maintenanceBusy = False
+        self.releaseChoices = []
+        try:
+            self.session = account_session(load_session(self.cfg), 'jellyfin')
+        except (ValueError, OSError):
+            self.session = {}
+            self.note = 'De sessie kon niet veilig worden geopend. Log opnieuw in.'
+        self.libraryModels = {section: CatalogueRows(self.decorate, self) for section in ('films', 'series')}
+        self.imagePower = FilmOSPower(self)
+        self.imagePower.message.connect(lambda source: self.powerMessage.emit(self.message(source)))
+        self.plexDiagnostic = 'idle'
+        self.plexPairActive = False
         self.failed.connect(self._record_diagnostic)
-        self.displayIdle=DisplayIdle();self.previews=LatestPreview()
-        self.cadence=PlayerCadence(self,allow_display,self._unstable_hdmi);self.sourceCadence=('',0);self.pendingLaunch=None
-        self.sdrOutput=PlanarOutput(self);self.sdrSource=('',False)
+        self.displayIdle = DisplayIdle()
+        self.previews = LatestPreview()
+        self.cadence = PlayerCadence(self, allow_display, self._unstable_hdmi)
+        self.sourceCadence = ('', 0)
+        self.pendingLaunch = None
+        self.sdrOutput = PlanarOutput(self)
+        self.sdrSource = ('', False)
         self.sdrOutput.caption.connect(self.embeddedCaption)
-        self.prefs={};self.preferencesReadable=False;self.trackInfo={};self.selectedQuality='';self.focusLock=threading.Lock();self.mediaScreenActive=False;self.playReq=0
-        self.receiver=Receiver(self)
+        self.prefs = {}
+        self.preferencesReadable = False
+        self.trackInfo = {}
+        self.selectedQuality = ''
+        self.focusLock = threading.Lock()
+        self.mediaScreenActive = False
+        self.playReq = 0
+        self.receiver = Receiver(self)
         self.receiver.requested.connect(self.remote_home)
         self.receiver.searchRequested.connect(self.remote_search)
         self.receiver.register()
-        self.pair_id=0
-        self.servers=[]
-        self.catalogs={}
-        self.relays={}
-        self.plexSession={}
-        self.client=None
-        self.relay=None
-        self.req=0
-        self.epoch=0
-        self.externalTracks=[]
-        self.sub=Track([])
-        self.subid=0
-        self.proc=None
-        self.ext=''
-        self.playing=None
-        self.sort=0
-        self.sortDescending=None
-        self.seen=0
-        self.genre=''
-        self.device=self.session.get('device') or str(uuid.uuid4())
-        self.pads=None
+        self.pair_id = 0
+        self.servers = []
+        self.catalogs = {}
+        self.relays = {}
+        self.plexSession = {}
+        self.client = None
+        self.relay = None
+        self.req = 0
+        self.epoch = 0
+        self.externalTracks = []
+        self.sub = Track([])
+        self.subid = 0
+        self.proc = None
+        self.ext = ''
+        self.playing = None
+        self.sort = 0
+        self.sortDescending = None
+        self.seen = 0
+        self.genre = ''
+        self.device = self.session.get('device') or str(uuid.uuid4())
+        self.pads = None
         self.jellyfinLogoutPending = False
-        self.browseEpoch=self.epoch
+        self.browseEpoch = self.epoch
         self.changed.connect(self._clear_private_catalogue)
-        notes=[]
+        notes = []
         try:
-            self.prefs=load_session(self.cfg.parent/'preferences.json')
-            self.preferencesReadable=True
-        except (ValueError,OSError):
-            notes.append(self.message('Je instellingen konden niet veilig worden geladen. Het bestand is niet gewijzigd.'))
-        if self.note:notes.insert(0,self.message(self.note))
+            self.prefs = load_session(self.cfg.parent / 'preferences.json')
+            self.preferencesReadable = True
+        except (ValueError, OSError):
+            notes.append(
+                self.message('Je instellingen konden niet veilig worden geladen. Het bestand is niet gewijzigd.')
+            )
+        if self.note:
+            notes.insert(0, self.message(self.note))
         if self.session.get('token') and self.session.get('uid') and self.session.get('server'):
-            self.connect_client(Client(self.session['server'],self.session['uid'],self.session['token'],self.device))
+            self.connect_client(Client(self.session['server'], self.session['uid'], self.session['token'], self.device))
         try:
-            session=account_session(load_session(self.cfg.parent/'plex.json'),'plex')
+            session = account_session(load_session(self.cfg.parent / 'plex.json'), 'plex')
             if session.get('token'):
-                self.connect_plex(Plex(session.get('server') or '','plex',session['token'],self.device))
-                self.plexSession=session
-        except (ValueError,OSError):
+                self.connect_plex(Plex(session.get('server') or '', 'plex', session['token'], self.device))
+                self.plexSession = session
+        except (ValueError, OSError):
             notes.append(self.message('De Plex-koppeling kon niet veilig worden geopend. Koppel Plex opnieuw.'))
-        self.note=' '.join(notes)
-        self.refreshing=False;self.reports=queue.Queue();threading.Thread(target=self.report_loop,daemon=True).start()
+        self.note = ' '.join(notes)
+        self.refreshing = False
+        self.reports = queue.Queue()
+        threading.Thread(target=self.report_loop, daemon=True).start()
+
     @Property(bool, constant=True)
     def maintenanceAvailable(self):
-        return os.environ.get("NACHTZAAL_UI_RESTART") == "1"
+        return os.environ.get('NACHTZAAL_UI_RESTART') == '1'
 
     @Property(str, constant=True)
     def backupPartitionName(self):
         return profile_backup.partition_name()
 
-    @Slot(str,str)
+    @Slot(str, str)
     def maintenanceRun(self, action, argument):
-        if not self.maintenanceAvailable or self.maintenanceBusy or action not in ("backup","restore","versions","install"):
+        if (
+            not self.maintenanceAvailable
+            or self.maintenanceBusy
+            or action not in ('backup', 'restore', 'versions', 'install')
+        ):
             return
         if self.playing or self.pendingLaunch or self.activeExternal:
-            self.maintenanceDone.emit(action, [], self.message("Stop eerst met afspelen."))
+            self.maintenanceDone.emit(action, [], self.message('Stop eerst met afspelen.'))
             return
         self.maintenanceBusy = True
-        repo = releases.configured_repo() if action in ("versions","install") else ""
+        repo = releases.configured_repo() if action in ('versions', 'install') else ''
         profile = self.cfg.parent
-        choices = {row["tag"] for row in self.releaseChoices}
+        choices = {row['tag'] for row in self.releaseChoices}
 
-        def finish(result=None, error=""):
-            if not error and action == "restore":
+        def finish(result=None, error=''):
+            if not error and action == 'restore':
                 try:
                     profile_backup.restore(profile, result)
                 except (ValueError, OSError, UserMessage) as exc:
-                    log_failure("restore", exc)
-                    error = self.message("De configuratie kon niet worden teruggezet.")
+                    log_failure('restore', exc)
+                    error = self.message('De configuratie kon niet worden teruggezet.')
             self.maintenanceBusy = False
-            if action == "versions":
+            if action == 'versions':
                 self.releaseChoices = result if not error else []
-            if not error and action == "backup":
-                error = self.message("Back-up opgeslagen op %1. Kopieer het bestand naar je pc.", self.backupPartitionName)
-            self.maintenanceDone.emit(action, self.releaseChoices if action == "versions" else [], error)
-            if not error and action in ("restore","install"):
+            if not error and action == 'backup':
+                error = self.message(
+                    'Back-up opgeslagen op %1. Kopieer het bestand naar je pc.', self.backupPartitionName
+                )
+            self.maintenanceDone.emit(action, self.releaseChoices if action == 'versions' else [], error)
+            if not error and action in ('restore', 'install'):
                 QCoreApplication.exit(75)
 
         def work():
             try:
                 result = None
-                if action == "backup":
+                if action == 'backup':
                     profile_backup.export(profile, argument)
-                elif action == "restore":
+                elif action == 'restore':
                     result = profile_backup.read(argument)
                 elif not repo:
-                    raise UserMessage("Voor deze image is nog geen GitHub-updaterepo ingesteld.")
-                elif action == "versions":
+                    raise UserMessage('Voor deze image is nog geen GitHub-updaterepo ingesteld.')
+                elif action == 'versions':
                     result = releases.versions(repo)
                 elif argument not in choices:
-                    raise UserMessage("Kies eerst een versie uit de GitHub-lijst.")
+                    raise UserMessage('Kies eerst een versie uit de GitHub-lijst.')
                 else:
                     releases.stage(repo, argument)
                 self.done.emit(lambda: finish(result))
@@ -163,140 +209,231 @@ class Backend(QObject):
             except Exception as exc:
                 log_failure(action, exc)
                 source = {
-                    "backup":"De back-up kon niet worden opgeslagen.",
-                    "restore":"De back-up kon niet worden gelezen.",
-                    "versions":"De GitHub-versies konden niet worden opgehaald.",
-                    "install":"Deze update kon niet veilig worden geïnstalleerd.",
+                    'backup': 'De back-up kon niet worden opgeslagen.',
+                    'restore': 'De back-up kon niet worden gelezen.',
+                    'versions': 'De GitHub-versies konden niet worden opgehaald.',
+                    'install': 'Deze update kon niet veilig worden geïnstalleerd.',
                 }[action]
                 self.done.emit(lambda: finish(error=self.message(source)))
+
         threading.Thread(target=work, daemon=True).start()
 
-    def message(self,source,*values):return message(self.interfaceLanguage,source,*values)
-    def errorMessage(self,error,fallback):return error_message(self.interfaceLanguage,error,fallback)
-    def _record_diagnostic(self,tag,msg):
-        if tag=='plexChoice':
+    def message(self, source, *values):
+        return message(self.interfaceLanguage, source, *values)
+
+    def errorMessage(self, error, fallback):
+        return error_message(self.interfaceLanguage, error, fallback)
+
+    def _record_diagnostic(self, tag, msg):
+        if tag == 'plexChoice':
             # Match canonical provider outcomes, not fragments of Dutch text.
-            outcomes={**PLEX_CONNECTION_ERRORS,
-                      'timeout':'Plex reageert te langzaam. Probeer opnieuw of controleer de verbinding met je server.',
-                      'storage':'De Plex-koppeling kan niet worden opgeslagen. Controleer de opslag van Nachtzaal.'}
-            self.plexDiagnostic=next((key for key,source in outcomes.items()
-                                      if msg in (source,self.message(source))),'network')
-        elif tag=='pair' and self.plexPairActive:self.plexDiagnostic='account'
+            outcomes = {
+                **PLEX_CONNECTION_ERRORS,
+                'timeout': 'Plex reageert te langzaam. Probeer opnieuw of controleer de verbinding met je server.',
+                'storage': 'De Plex-koppeling kan niet worden opgeslagen. Controleer de opslag van Nachtzaal.',
+            }
+            self.plexDiagnostic = next(
+                (key for key, source in outcomes.items() if msg in (source, self.message(source))), 'network'
+            )
+        elif tag == 'pair' and self.plexPairActive:
+            self.plexDiagnostic = 'account'
+
     @Slot(result='QVariantMap')
     def diagnostics(self):
-        connectors=[]
-        dvtest={}
-        if getattr(self,'standalone_image',False):
+        connectors = []
+        dvtest = {}
+        if getattr(self, 'standalone_image', False):
             from .hdmi_probe import dv_test_result
-            dvtest=dv_test_result()
+
+            dvtest = dv_test_result()
             for entry in sorted(Path('/sys/class/drm').glob('card*-HDMI-A-*'))[:16]:
-                if not re.fullmatch(r'card[0-9]+-HDMI-A-[0-9]+',entry.name):continue
+                if not re.fullmatch(r'card[0-9]+-HDMI-A-[0-9]+', entry.name):
+                    continue
                 try:
-                    if (entry/'status').read_text().strip()=='connected':
-                        connectors.append(entry.name.split('-',1)[1])
-                except OSError:continue
-        return {'plex':self.plexDiagnostic,'power':self.imagePower.last_result,
-                'broker':self.imagePower.broker_status(),'connected':self.hasPlex,
-                'image':getattr(self,'standalone_image',False),'hdmi':', '.join(connectors),'dvtest':dvtest}
+                    if (entry / 'status').read_text().strip() == 'connected':
+                        connectors.append(entry.name.split('-', 1)[1])
+                except OSError:
+                    continue
+        return {
+            'plex': self.plexDiagnostic,
+            'power': self.imagePower.last_result,
+            'broker': self.imagePower.broker_status(),
+            'connected': self.hasPlex,
+            'image': getattr(self, 'standalone_image', False),
+            'hdmi': ', '.join(connectors),
+            'dvtest': dvtest,
+        }
+
     @Slot(result='QVariantList')
     def hdmiCapabilities(self):
-        if not getattr(self,'standalone_image',False):
+        if not getattr(self, 'standalone_image', False):
             return []
         from .hdmi_probe import inventory
+
         return inventory()
+
     def _clear_private_catalogue(self):
-        if self.browseEpoch!=self.epoch:
-            self.browseEpoch=self.epoch
-            for model in self.libraryModels.values():model.replace([])
+        if self.browseEpoch != self.epoch:
+            self.browseEpoch = self.epoch
+            for model in self.libraryModels.values():
+                model.replace([])
+
     @Property(bool, constant=True)
-    def canPowerOffImage(self):return self.imagePower.available()
+    def canPowerOffImage(self):
+        return self.imagePower.available()
+
     @Slot()
     def requestPowerOff(self):
-        self._requestPower("poweroff")
+        self._requestPower('poweroff')
+
     @Slot()
     def requestReboot(self):
-        self._requestPower("reboot")
+        self._requestPower('reboot')
+
     def _requestPower(self, action):
         if self.mediaScreenActive or self.proc or self.pendingLaunch:
-            self.powerMessage.emit(self.message("Sluit eerst de speler."))
+            self.powerMessage.emit(self.message('Sluit eerst de speler.'))
             return
         self.imagePower.request(action)
+
     def nudgeFocus(self):
         # Compositor activation requires host opt-in. Never pass user/media/query data to the helper.
         # This is deliberately separate from the external client's process and returnCommands.
         import subprocess
-        if not self.focusLock.acquire(blocking=False):return
+
+        if not self.focusLock.acquire(blocking=False):
+            return
+
         def run():
             try:
-                cmd=focus_command(self.cfg.parent/'apps.json')
-                if cmd:subprocess.run(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5,check=True)
-            except (TypeError,ValueError,OSError,subprocess.SubprocessError):
-                self.failed.emit('focus',self.message('Controleer de lokale focushelper en de rechten van apps.json.'))
-            finally:self.focusLock.release()
-        threading.Thread(target=run,daemon=True).start()
+                cmd = focus_command(self.cfg.parent / 'apps.json')
+                if cmd:
+                    subprocess.run(
+                        cmd,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=5,
+                        check=True,
+                    )
+            except (TypeError, ValueError, OSError, subprocess.SubprocessError):
+                self.failed.emit('focus', self.message('Controleer de lokale focushelper en de rechten van apps.json.'))
+            finally:
+                self.focusLock.release()
+
+        threading.Thread(target=run, daemon=True).start()
+
     def remote_home(self):
-        if self.pads and self.proc:self.pads.active=True
-        self.homeRequested.emit();self.nudgeFocus()
+        if self.pads and self.proc:
+            self.pads.active = True
+        self.homeRequested.emit()
+        self.nudgeFocus()
+
     @Slot()
     def releaseReturnFocus(self):
-        if self.pads and self.proc:self.pads.active=False
-    def remote_search(self,query):
-        self.playReq+=1
-        self.searchRequested.emit(query);self.nudgeFocus()
+        if self.pads and self.proc:
+            self.pads.active = False
+
+    def remote_search(self, query):
+        self.playReq += 1
+        self.searchRequested.emit(query)
+        self.nudgeFocus()
+
     @Slot(result=bool)
     def pointerCanPreview(self):
         # TVPointer sees the actual window input before QML sees hover events from its layout.
-        return QGuiApplication.instance().property("marqueeMouseActive") is not False
+        return QGuiApplication.instance().property('marqueeMouseActive') is not False
+
     @Slot(bool)
-    def mediaScreen(self,active):
-        self.mediaScreenActive=active
+    def mediaScreen(self, active):
+        self.mediaScreenActive = active
         if not active:
             self.cadence.left()
             # A title that failed or was cancelled before its first frame never
             # reports /Stopped, but must not keep counting as active playback.
-            if self.playing:self._endPlayback()
+            if self.playing:
+                self._endPlayback()
+
     def _endPlayback(self):
-        self.playing=None;self.subid+=1;self.externalTracks=[];self.trackInfo={};self.sub=Track([]);self.selectedQuality='';self.changed.emit()
-    @Slot(str,QObject,QObject,result=QObject)
-    def playbackVideoOutput(self,url,direct,display):
+        self.playing = None
+        self.subid += 1
+        self.externalTracks = []
+        self.trackInfo = {}
+        self.sub = Track([])
+        self.selectedQuality = ''
+        self.changed.emit()
+
+    @Slot(str, QObject, QObject, result=QObject)
+    def playbackVideoOutput(self, url, direct, display):
         # No video bridge on sidecar-only titles or during teardown. Unknown
         # server metadata must not let late-discovered in-band cues bypass us.
         embedded = bool(self.trackInfo.get('subtitle')) or not any(self.trackInfo.values())
-        return self.sdrOutput.route(bool(url) and self.sdrSource==(url,True),display,direct,
-                                    overlay=bool(url) and embedded)
-    @Slot(str,result=bool)
-    def expectVideo(self,url):
-        if not self.matchRefresh or self.ext:return False
-        return self.cadence.expect(url,self.sourceCadence[1] if self.sourceCadence[0]==url else 0)
-    @Slot(QObject,result=int)
-    def videoStartState(self,player):
-        if not self.mediaScreenActive or not self.matchRefresh or self.ext:return 0
+        return self.sdrOutput.route(
+            bool(url) and self.sdrSource == (url, True), display, direct, overlay=bool(url) and embedded
+        )
+
+    @Slot(str, result=bool)
+    def expectVideo(self, url):
+        if not self.matchRefresh or self.ext:
+            return False
+        return self.cadence.expect(url, self.sourceCadence[1] if self.sourceCadence[0] == url else 0)
+
+    @Slot(QObject, result=int)
+    def videoStartState(self, player):
+        if not self.mediaScreenActive or not self.matchRefresh or self.ext:
+            return 0
         return self.cadence.gate(player)
+
     @Slot()
-    def episodeTransition(self):self.cadence.transition()
+    def episodeTransition(self):
+        self.cadence.transition()
+
     @Slot()
     def cancelPendingPlay(self):
-        self.playReq+=1;self.cadence.release()
-    @Property(bool,notify=changed)
-    def matchRefresh(self):return self.prefs.get('matchRefresh',True) is not False
+        self.playReq += 1
+        self.cadence.release()
+
+    @Property(bool, notify=changed)
+    def matchRefresh(self):
+        return self.prefs.get('matchRefresh', True) is not False
+
     def _unstable_hdmi(self):
         # Record the observed HDMI fault, but never silently override the
         # user's automatic/fixed choice or queue another modeset.
         if self.matchRefresh and not self.mediaScreenActive and not self.ext:
-            self.displayWarning.emit(self.message("De HDMI-verbinding viel opnieuw weg na de schermwissel."))
-            print('MarqueeDisplay repeated-link-loss-after-restore',file=sys.stderr,flush=True)
+            self.displayWarning.emit(self.message('De HDMI-verbinding viel opnieuw weg na de schermwissel.'))
+            print('MarqueeDisplay repeated-link-loss-after-restore', file=sys.stderr, flush=True)
+
     @Slot(bool)
-    def videoPlaying(self,active):self.displayIdle.set_playing(active)
+    def videoPlaying(self, active):
+        self.displayIdle.set_playing(active)
+
     def report_loop(self):
         while True:
-            job=self.reports.get()
-            if job is None:break
-            c,event,data=job
+            job = self.reports.get()
+            if job is None:
+                break
+            c, event, data = job
             try:
-                if isinstance(c,Plex):c.json('/:/timeline',{'ratingKey':data['ItemId'],'key':'/library/metadata/'+data['ItemId'],'time':data['PositionTicks']//10000,'duration':data.get('Duration',0),'state':'stopped' if event=='/Stopped' else ('paused' if data['IsPaused'] else 'playing')},timeout=5)
-                else:c.json('/Sessions/Playing'+event,data=data,timeout=5)
+                if isinstance(c, Plex):
+                    c.json(
+                        '/:/timeline',
+                        {
+                            'ratingKey': data['ItemId'],
+                            'key': '/library/metadata/' + data['ItemId'],
+                            'time': data['PositionTicks'] // 10000,
+                            'duration': data.get('Duration', 0),
+                            'state': 'stopped'
+                            if event == '/Stopped'
+                            else ('paused' if data['IsPaused'] else 'playing'),
+                        },
+                        timeout=5,
+                    )
+                else:
+                    c.json('/Sessions/Playing' + event, data=data, timeout=5)
             except Exception as error:
-                log_failure('progress',error,provider='plex' if isinstance(c,Plex) else 'jellyfin')
+                log_failure('progress', error, provider='plex' if isinstance(c, Plex) else 'jellyfin')
+
     def _replaceCatalogue(self, provider, client):
         previous = self.catalogs.get(provider)
         if previous is not None:
@@ -311,250 +448,422 @@ class Backend(QObject):
                 log_failure('relink-cache', error, provider=provider)
         self.catalogs[provider] = catalogue
 
-    def connect_client(self,c):
-        if self.relay:self.relay.close()
-        self.client=c;self.relay=Relay(c);self._replaceCatalogue('jellyfin',c);self.relays['jellyfin']=self.relay;self.epoch+=1;self.changed.emit()
-    def connect_plex(self,c):
-        if 'plex' in self.relays:self.relays['plex'].close()
-        self._replaceCatalogue('plex',c);self.relays['plex']=Relay(c);self.epoch+=1;self.changed.emit()
+    def connect_client(self, c):
+        if self.relay:
+            self.relay.close()
+        self.client = c
+        self.relay = Relay(c)
+        self._replaceCatalogue('jellyfin', c)
+        self.relays['jellyfin'] = self.relay
+        self.epoch += 1
+        self.changed.emit()
+
+    def connect_plex(self, c):
+        if 'plex' in self.relays:
+            self.relays['plex'].close()
+        self._replaceCatalogue('plex', c)
+        self.relays['plex'] = Relay(c)
+        self.epoch += 1
+        self.changed.emit()
+
     @Property(str, constant=True)
     def appVersion(self):
         return APP_VERSION
 
-    @Property(bool,notify=changed)
-    def hasPlex(self):return 'plex' in self.catalogs
-    @Property(bool,notify=changed)
-    def hasJellyfin(self):return 'jellyfin' in self.catalogs
-    @Property(str,notify=changed)
+    @Property(bool, notify=changed)
+    def hasPlex(self):
+        return 'plex' in self.catalogs
+
+    @Property(bool, notify=changed)
+    def hasJellyfin(self):
+        return 'jellyfin' in self.catalogs
+
+    @Property(str, notify=changed)
     def preferred(self):
-        value=self.prefs.get('playbackSource','auto')
-        return value if value in ('auto','plex','jellyfin') else 'auto'
+        value = self.prefs.get('playbackSource', 'auto')
+        return value if value in ('auto', 'plex', 'jellyfin') else 'auto'
+
     @property
     def cataloguePreference(self):
-        choice=self.preferred
-        return 'jellyfin' if choice=='auto' else choice
+        choice = self.preferred
+        return 'jellyfin' if choice == 'auto' else choice
 
     @Slot(str)
-    def setPreferred(self,value):
-        if value in ('auto','plex','jellyfin') and value!=self.preferred:
-            self.setPref('playbackSource',value,tag='sourcePreference')
+    def setPreferred(self, value):
+        if value in ('auto', 'plex', 'jellyfin') and value != self.preferred:
+            self.setPref('playbackSource', value, tag='sourcePreference')
 
-    def setPref(self,key,value,*,tag='preferences'):
+    def setPref(self, key, value, *, tag='preferences'):
         if not self.preferencesReadable:
-            self.failed.emit(tag,self.message('Je instellingen konden niet worden geladen. Wijzigingen zijn niet opgeslagen.'))
+            self.failed.emit(
+                tag, self.message('Je instellingen konden niet worden geladen. Wijzigingen zijn niet opgeslagen.')
+            )
             return False
-        updated=dict(self.prefs,**{key:value})
-        if not self._storeAccountState(self.cfg.parent/'preferences.json',updated,tag,
-                                       'Instellingen konden niet worden opgeslagen. Controleer de opslag van Nachtzaal.'):
+        updated = dict(self.prefs, **{key: value})
+        if not self._storeAccountState(
+            self.cfg.parent / 'preferences.json',
+            updated,
+            tag,
+            'Instellingen konden niet worden opgeslagen. Controleer de opslag van Nachtzaal.',
+        ):
             return False
-        self.prefs=updated
+        self.prefs = updated
         self.changed.emit()
         return True
 
-    def _storeAccountState(self,path,data,tag,error):
+    def _storeAccountState(self, path, data, tag, error):
         try:
             if data is None:
                 path.unlink(missing_ok=True)
             else:
-                save_session(path,data)
+                save_session(path, data)
         except OSError:
-            self.failed.emit(tag,self.message(error))
+            self.failed.emit(tag, self.message(error))
             return False
         return True
 
-    @Property(str,notify=changed)
-    def interfaceLanguage(self):return 'nl' if self.prefs.get('interfaceLanguage')=='nl' else 'en'
+    @Property(str, notify=changed)
+    def interfaceLanguage(self):
+        return 'nl' if self.prefs.get('interfaceLanguage') == 'nl' else 'en'
+
     @Slot(str)
-    def setInterfaceLanguage(self,lang):
-        if lang in ('nl','en') and lang!=self.interfaceLanguage:
-            self.setPref('interfaceLanguage',lang,tag='language')
-    @Property(int,notify=changed)
-    def seekStep(self):return self.prefs.get('seekStep',10) if self.prefs.get('seekStep') in (5,10,30,60) else 10
-    @Property(str,notify=changed)
-    def subtitlePolicy(self):return self.prefs['subtitle'] if self.prefs.get('subtitle') in ('english','off','manual') else 'english'
-    @Property(bool,notify=changed)
-    def resumeTitles(self):return self.prefs.get('resume',True) is not False
+    def setInterfaceLanguage(self, lang):
+        if lang in ('nl', 'en') and lang != self.interfaceLanguage:
+            self.setPref('interfaceLanguage', lang, tag='language')
+
+    @Property(int, notify=changed)
+    def seekStep(self):
+        return self.prefs.get('seekStep', 10) if self.prefs.get('seekStep') in (5, 10, 30, 60) else 10
+
+    @Property(str, notify=changed)
+    def subtitlePolicy(self):
+        return self.prefs['subtitle'] if self.prefs.get('subtitle') in ('english', 'off', 'manual') else 'english'
+
+    @Property(bool, notify=changed)
+    def resumeTitles(self):
+        return self.prefs.get('resume', True) is not False
+
     @Slot(str)
-    def changePreference(self,key):
-        if key=='seekStep':
-            steps=(5,10,30,60);self.setPref(key,steps[(steps.index(self.seekStep)+1)%len(steps)])
-        elif key=='subtitle':
-            vals=('manual','english','off');self.setPref(key,vals[(vals.index(self.subtitlePolicy)+1)%len(vals)])
-        elif key=='resume':self.setPref(key,not self.resumeTitles)
-        elif key=='matchRefresh':
-            if self.setPref(key,not self.matchRefresh) and not self.matchRefresh:self.cadence.disable()
-    @Slot(str,int,int,result='QVariantMap')
-    def serverTrack(self,kind,index,count):
-        tracks=self.trackInfo.get(kind,[])
-        return tracks[index] if len(tracks)==count and 0<=index<count else {}
+    def changePreference(self, key):
+        if key == 'seekStep':
+            steps = (5, 10, 30, 60)
+            self.setPref(key, steps[(steps.index(self.seekStep) + 1) % len(steps)])
+        elif key == 'subtitle':
+            vals = ('manual', 'english', 'off')
+            self.setPref(key, vals[(vals.index(self.subtitlePolicy) + 1) % len(vals)])
+        elif key == 'resume':
+            self.setPref(key, not self.resumeTitles)
+        elif key == 'matchRefresh':
+            if self.setPref(key, not self.matchRefresh) and not self.matchRefresh:
+                self.cadence.disable()
+
+    @Slot(str, int, int, result='QVariantMap')
+    def serverTrack(self, kind, index, count):
+        tracks = self.trackInfo.get(kind, [])
+        return tracks[index] if len(tracks) == count and 0 <= index < count else {}
+
     @staticmethod
-    def sidecarLabel(st,plex=False):
+    def sidecarLabel(st, plex=False):
         # Human-readable title alone can be "SDH" or omit the forced flag.
-        title=(st.get('displayTitle') or st.get('title') if plex else st.get('DisplayTitle') or st.get('Title')) or ''
-        lang=(st.get('languageCode') or st.get('language') if plex else st.get('Language')) or ''
-        vals=[str(title)] if title else []
-        if lang and str(lang).casefold() not in str(title).casefold().split():vals.append(str(lang))
-        if (st.get('IsForced') is True or str(st.get('forced','0')).lower() in ('true','1')) and 'forced' not in str(title).lower():vals.append('forced')
+        title = (st.get('displayTitle') or st.get('title') if plex else st.get('DisplayTitle') or st.get('Title')) or ''
+        lang = (st.get('languageCode') or st.get('language') if plex else st.get('Language')) or ''
+        vals = [str(title)] if title else []
+        if lang and str(lang).casefold() not in str(title).casefold().split():
+            vals.append(str(lang))
+        if (st.get('IsForced') is True or str(st.get('forced', '0')).lower() in ('true', '1')) and 'forced' not in str(
+            title
+        ).lower():
+            vals.append('forced')
         return ' · '.join(vals) or 'Extern'
+
     @staticmethod
-    def trackLabels(streams,plex=False):
-        result={'audio':[],'subtitle':[]}
+    def trackLabels(streams, plex=False):
+        result = {'audio': [], 'subtitle': []}
         for st in streams:
-            kind=({'2':'audio','3':'subtitle'}.get(str(st.get('streamType'))) if plex else str(st.get('Type','')).lower())
-            if kind not in result:continue
-            if (plex and st.get('key')) or st.get('IsExternal'):continue
-            title=(st.get('displayTitle') or st.get('extendedDisplayTitle') if plex else st.get('DisplayTitle') or st.get('Title')) or ''
-            lang=(st.get('language') or st.get('languageCode') if plex else st.get('Language')) or ''
-            codec=str((st.get('codec') if plex else st.get('Codec')) or '').upper()
-            label=' · '.join(str(t) for t in (lang,codec) if t)
-            if (st.get('IsForced') or str(st.get('forced','0'))=='1') and 'forced' not in title.lower():label+=' · forced'
-            if st.get('IsHearingImpaired') or str(st.get('hearingImpaired','0'))=='1':label+=' · SDH'
-            result[kind].append({'title':str(title or lang),'subtitle':label.strip(' ·')})
+            kind = (
+                {'2': 'audio', '3': 'subtitle'}.get(str(st.get('streamType')))
+                if plex
+                else str(st.get('Type', '')).lower()
+            )
+            if kind not in result:
+                continue
+            if (plex and st.get('key')) or st.get('IsExternal'):
+                continue
+            title = (
+                st.get('displayTitle') or st.get('extendedDisplayTitle')
+                if plex
+                else st.get('DisplayTitle') or st.get('Title')
+            ) or ''
+            lang = (st.get('language') or st.get('languageCode') if plex else st.get('Language')) or ''
+            codec = str((st.get('codec') if plex else st.get('Codec')) or '').upper()
+            label = ' · '.join(str(t) for t in (lang, codec) if t)
+            if (st.get('IsForced') or str(st.get('forced', '0')) == '1') and 'forced' not in title.lower():
+                label += ' · forced'
+            if st.get('IsHearingImpaired') or str(st.get('hearingImpaired', '0')) == '1':
+                label += ' · SDH'
+            result[kind].append({'title': str(title or lang), 'subtitle': label.strip(' ·')})
         return result
+
     @Slot()
-    def cancelPair(self):self.pair_id+=1;self.servers=[]
+    def cancelPair(self):
+        self.pair_id += 1
+        self.servers = []
+
     @Slot(str)
-    def quickConnect(self,url):
+    def quickConnect(self, url):
         if not self._mayConnectJellyfin():
             return
-        self.plexPairActive=False
-        self.pair_id+=1;pid=self.pair_id
+        self.plexPairActive = False
+        self.pair_id += 1
+        pid = self.pair_id
+
         def job():
-            c=Client(url,device=self.device);ses=quick(c,lambda code:self.pairCode.emit('Jellyfin',code),lambda:self.pair_id==pid);return c,ses
+            c = Client(url, device=self.device)
+            ses = quick(c, lambda code: self.pairCode.emit('Jellyfin', code), lambda: self.pair_id == pid)
+            return c, ses
+
         def ok(v):
-            c,ses=v
-            if not self._storeAccountState(self.cfg,ses,'pair','De Jellyfin-koppeling kan niet worden opgeslagen. Controleer de opslag van Nachtzaal.'):
+            c, ses = v
+            if not self._storeAccountState(
+                self.cfg,
+                ses,
+                'pair',
+                'De Jellyfin-koppeling kan niet worden opgeslagen. Controleer de opslag van Nachtzaal.',
+            ):
                 return
-            self.session=ses;self.connect_client(c);self.signedIn.emit()
-        self.async_('pair',job,ok,lambda:self.pair_id==pid)
+            self.session = ses
+            self.connect_client(c)
+            self.signedIn.emit()
+
+        self.async_('pair', job, ok, lambda: self.pair_id == pid)
+
     @Slot()
     def startPlexPin(self):
-        self.plexDiagnostic="account-pending";self.plexPairActive=True
-        self.pair_id+=1;pid=self.pair_id
+        self.plexDiagnostic = 'account-pending'
+        self.plexPairActive = True
+        self.pair_id += 1
+        pid = self.pair_id
+
         def ok(x):
-            self.plexDiagnostic="discovered";self.servers=x;self.plexChoices.emit([a[0] for a in x])
-        self.async_('pair',lambda:plex_pin(self.device,lambda code:self.pairCode.emit('Plex',code),lambda:self.pair_id==pid),ok,lambda:self.pair_id==pid)
+            self.plexDiagnostic = 'discovered'
+            self.servers = x
+            self.plexChoices.emit([a[0] for a in x])
+
+        self.async_(
+            'pair',
+            lambda: plex_pin(self.device, lambda code: self.pairCode.emit('Plex', code), lambda: self.pair_id == pid),
+            ok,
+            lambda: self.pair_id == pid,
+        )
+
     @Slot(int)
-    def choosePlex(self,i):
-        if not (0<=i<len(self.servers)):return
-        self.pair_id+=1;pid=self.pair_id
-        name,addresses,t=self.servers[i]
-        self.plexDiagnostic="connecting"
-        pending=True
+    def choosePlex(self, i):
+        if not (0 <= i < len(self.servers)):
+            return
+        self.pair_id += 1
+        pid = self.pair_id
+        name, addresses, t = self.servers[i]
+        self.plexDiagnostic = 'connecting'
+        pending = True
+
         def expire():
             nonlocal pending
-            if pending and self.pair_id==pid:
-                pending=False
-                self.failed.emit('plexChoice',self.message('Plex reageert te langzaam. Probeer opnieuw of controleer de verbinding met je server.'))
+            if pending and self.pair_id == pid:
+                pending = False
+                self.failed.emit(
+                    'plexChoice',
+                    self.message(
+                        'Plex reageert te langzaam. Probeer opnieuw of controleer de verbinding met je server.'
+                    ),
+                )
+
         def job():
             from .pairing import connect_plex_server
-            return connect_plex_server(addresses,t,self.device,lambda:pending and self.pair_id==pid)
+
+            return connect_plex_server(addresses, t, self.device, lambda: pending and self.pair_id == pid)
+
         def ok(c):
             nonlocal pending
-            pending=False
-            session={'token':c.token,'server':c.base}
-            if not self._storeAccountState(self.cfg.parent/'plex.json',session,'plexChoice',
-                                           'De Plex-koppeling kan niet worden opgeslagen. Controleer de opslag van Nachtzaal.'):
-                self.plexDiagnostic='storage'
+            pending = False
+            session = {'token': c.token, 'server': c.base}
+            if not self._storeAccountState(
+                self.cfg.parent / 'plex.json',
+                session,
+                'plexChoice',
+                'De Plex-koppeling kan niet worden opgeslagen. Controleer de opslag van Nachtzaal.',
+            ):
+                self.plexDiagnostic = 'storage'
                 return
-            self.plexDiagnostic="connected";self.plexSession=session;self.servers=[];self.connect_plex(c);self.signedIn.emit()
+            self.plexDiagnostic = 'connected'
+            self.plexSession = session
+            self.servers = []
+            self.connect_plex(c)
+            self.signedIn.emit()
+
         # The deadline also covers DNS, which may ignore the socket timeout.
-        QTimer.singleShot(13500,expire)
+        QTimer.singleShot(13500, expire)
+
         def guarded():
             nonlocal pending
-            allowed=pending and self.pair_id==pid
-            pending=False
+            allowed = pending and self.pair_id == pid
+            pending = False
             return allowed
-        self.async_('plexChoice',job,ok,guarded)
+
+        self.async_('plexChoice', job, ok, guarded)
+
     @Slot(result=bool)
     def logoutPlex(self):
-        if not self._storeAccountState(self.cfg.parent/'plex.json',None,'logout',
-                                       'De Plex-koppeling kan niet worden verwijderd. Controleer de opslag van Nachtzaal.'):
+        if not self._storeAccountState(
+            self.cfg.parent / 'plex.json',
+            None,
+            'logout',
+            'De Plex-koppeling kan niet worden verwijderd. Controleer de opslag van Nachtzaal.',
+        ):
             return False
         self.plexSession = {}
         self._detachCatalogue('plex')
         return True
-    @Slot(str,str)
-    def plexLogin(self,url,token):
-        self.cancelPair();pid=self.pair_id
+
+    @Slot(str, str)
+    def plexLogin(self, url, token):
+        self.cancelPair()
+        pid = self.pair_id
+
         def work():
-            c=Plex(url,'plex',token.strip(),self.device);c.libraries();return c
+            c = Plex(url, 'plex', token.strip(), self.device)
+            c.libraries()
+            return c
+
         def ok(c):
-            session={'token':c.token,'server':c.base}
-            if not self._storeAccountState(self.cfg.parent/'plex.json',session,'login',
-                                           'De Plex-koppeling kan niet worden opgeslagen. Controleer de opslag van Nachtzaal.'):
+            session = {'token': c.token, 'server': c.base}
+            if not self._storeAccountState(
+                self.cfg.parent / 'plex.json',
+                session,
+                'login',
+                'De Plex-koppeling kan niet worden opgeslagen. Controleer de opslag van Nachtzaal.',
+            ):
                 return
-            self.plexSession=session;self.connect_plex(c);self.signedIn.emit()
-        self.async_('login',work,ok,lambda:self.pair_id==pid)
-    @Property(bool,notify=changed)
-    def connected(self):return bool(self.catalogs)
-    @Property(str,notify=changed)
-    def displayName(self):return self.session.get('name','')
-    @Property(str,notify=changed)
-    def server(self):return self.session.get('server','')
-    @Property(str,constant=True)
-    def startupNote(self):return self.note
-    def _worker_message(self,kind,status):
-        if kind=='http':
-            source={401:'Inloggen vereist. Controleer je gegevens of meld je opnieuw aan.',
-                    403:'Geen toegang voor deze gebruiker.',
-                    404:'Niet gevonden op deze server.'}.get(status)
-            if source:return self.message(source)
-            if status is not None:return self.message('Server antwoordde met HTTP %1.',status)
+            self.plexSession = session
+            self.connect_plex(c)
+            self.signedIn.emit()
+
+        self.async_('login', work, ok, lambda: self.pair_id == pid)
+
+    @Property(bool, notify=changed)
+    def connected(self):
+        return bool(self.catalogs)
+
+    @Property(str, notify=changed)
+    def displayName(self):
+        return self.session.get('name', '')
+
+    @Property(str, notify=changed)
+    def server(self):
+        return self.session.get('server', '')
+
+    @Property(str, constant=True)
+    def startupNote(self):
+        return self.note
+
+    def _worker_message(self, kind, status):
+        if kind == 'http':
+            source = {
+                401: 'Inloggen vereist. Controleer je gegevens of meld je opnieuw aan.',
+                403: 'Geen toegang voor deze gebruiker.',
+                404: 'Niet gevonden op deze server.',
+            }.get(status)
+            if source:
+                return self.message(source)
+            if status is not None:
+                return self.message('Server antwoordde met HTTP %1.', status)
             return self.message('De server gaf een onleesbaar antwoord. Probeer opnieuw.')
-        return self.message({
-            'network':'De server is niet bereikbaar. Controleer het adres en de verbinding.',
-            'timeout':'De server reageert te langzaam. Probeer opnieuw.',
-            'dns':'De naam van de server kan niet worden opgezocht. Controleer de DNS-instellingen.',
-            'tls':'De beveiligde verbinding kon niet worden gecontroleerd. Controleer het servercertificaat.',
-            'response':'De server gaf een onleesbaar antwoord. Probeer opnieuw.',
-            'local':'Een lokaal bestand kon niet worden geopend of opgeslagen.',
-            'internal':'Er ging iets mis in Marquee. Probeer opnieuw.',
-        }[kind])
-    def async_(self,tag,fn,ok,guard=None):
-        epoch=self.epoch
-        def active():return self.epoch==epoch and (not guard or guard())
+        return self.message(
+            {
+                'network': 'De server is niet bereikbaar. Controleer het adres en de verbinding.',
+                'timeout': 'De server reageert te langzaam. Probeer opnieuw.',
+                'dns': 'De naam van de server kan niet worden opgezocht. Controleer de DNS-instellingen.',
+                'tls': 'De beveiligde verbinding kon niet worden gecontroleerd. Controleer het servercertificaat.',
+                'response': 'De server gaf een onleesbaar antwoord. Probeer opnieuw.',
+                'local': 'Een lokaal bestand kon niet worden geopend of opgeslagen.',
+                'internal': 'Er ging iets mis in Marquee. Probeer opnieuw.',
+            }[kind]
+        )
+
+    def async_(self, tag, fn, ok, guard=None):
+        epoch = self.epoch
+
+        def active():
+            return self.epoch == epoch and (not guard or guard())
+
         def deliver_result(value):
-            if not active():return
-            try:ok(value)
+            if not active():
+                return
+            try:
+                ok(value)
             except Exception as error:
-                log_failure(tag,error,category='user' if isinstance(error,UserMessage) else None)
+                log_failure(tag, error, category='user' if isinstance(error, UserMessage) else None)
                 deliver_outcome(outcome(error))
+
         def outcome(error):
-            if isinstance(error,UserMessage):return ('user',error.source,error.values)
+            if isinstance(error, UserMessage):
+                return ('user', error.source, error.values)
             return failure_category(error)
+
         def run():
-            try:value=fn()
+            try:
+                value = fn()
             except Exception as error:
-                log_failure(tag,error,category='user' if isinstance(error,UserMessage) else None)
+                log_failure(tag, error, category='user' if isinstance(error, UserMessage) else None)
                 # Retain only the structured safe fields needed for UI; the
                 # exception and its traceback stay in the worker.
-                data=outcome(error)
-                self.done.emit(lambda d=data:deliver_outcome(d) if active() else None)
+                data = outcome(error)
+                self.done.emit(lambda d=data: deliver_outcome(d) if active() else None)
                 return
-            self.done.emit(lambda:deliver_result(value))
+            self.done.emit(lambda: deliver_result(value))
+
         def deliver_outcome(data):
-            if data[0]=='user':
-                self.failed.emit(tag,self.message(data[1],*data[2]))
-            else:self.failed.emit(tag,self._worker_message(*data))
-        threading.Thread(target=run,daemon=True).start()
-    @Slot(str,str,str)
-    def login(self,server,user,pwd):
+            if data[0] == 'user':
+                self.failed.emit(tag, self.message(data[1], *data[2]))
+            else:
+                self.failed.emit(tag, self._worker_message(*data))
+
+        threading.Thread(target=run, daemon=True).start()
+
+    @Slot(str, str, str)
+    def login(self, server, user, pwd):
         if not self._mayConnectJellyfin():
             return
-        self.cancelPair();pid=self.pair_id
+        self.cancelPair()
+        pid = self.pair_id
+
         def fn():
-            c=Client(server,device=self.device);s=c.login(user,pwd);return c,s
+            c = Client(server, device=self.device)
+            s = c.login(user, pwd)
+            return c, s
+
         def ok(pair):
-            c,s=pair
-            if not self._storeAccountState(self.cfg,s,'login','De Jellyfin-koppeling kan niet worden opgeslagen. Controleer de opslag van Nachtzaal.'):
+            c, s = pair
+            if not self._storeAccountState(
+                self.cfg,
+                s,
+                'login',
+                'De Jellyfin-koppeling kan niet worden opgeslagen. Controleer de opslag van Nachtzaal.',
+            ):
                 return
-            self.session=s;self.connect_client(c);self.signedIn.emit()
-        self.async_('login',fn,ok,lambda:self.pair_id==pid)
+            self.session = s
+            self.connect_client(c)
+            self.signedIn.emit()
+
+        self.async_('login', fn, ok, lambda: self.pair_id == pid)
+
     @Slot(result=bool)
     def logout(self):
-        if not self._storeAccountState(self.cfg,None,'logout',
-                                       'De Jellyfin-koppeling kan niet worden verwijderd. Controleer de opslag van Nachtzaal.'):
+        if not self._storeAccountState(
+            self.cfg,
+            None,
+            'logout',
+            'De Jellyfin-koppeling kan niet worden verwijderd. Controleer de opslag van Nachtzaal.',
+        ):
             return False
         client = self.client
         self.client = self.relay = None
@@ -587,8 +896,12 @@ class Backend(QObject):
         self.changed.emit()
         if not removed:
             # Show the warning after the caller has navigated away from settings.
-            QTimer.singleShot(0,lambda:self.failed.emit('logout', self.message(
-                'Afgemeld, maar de lokale bibliotheekcache kon niet worden gewist.')))
+            QTimer.singleShot(
+                0,
+                lambda: self.failed.emit(
+                    'logout', self.message('Afgemeld, maar de lokale bibliotheekcache kon niet worden gewist.')
+                ),
+            )
 
     def _mayConnectJellyfin(self):
         if self.jellyfinLogoutPending:
@@ -608,410 +921,716 @@ class Backend(QObject):
     def _finishJellyfinLogout(self, confirmed):
         self.jellyfinLogoutPending = False
         if not confirmed:
-            self.failed.emit('logout', self.message('Lokaal afgemeld. Jellyfin kon het afmelden op de server niet bevestigen.'))
+            self.failed.emit(
+                'logout', self.message('Lokaal afgemeld. Jellyfin kon het afmelden op de server niet bevestigen.')
+            )
+
     @Slot()
-    def cancelBrowse(self):self.req+=1
-    @Slot(int,int,str)
-    @Slot(int,int,str,bool)
-    def browseOptions(self,sort,seen,genre,descending=None):
-        self.sort=sort;self.sortDescending=descending;self.seen=seen;self.genre=genre.strip()[:120]
-    def decorate(self,items,*,resume=False):
-        rr=[]
+    def cancelBrowse(self):
+        self.req += 1
+
+    @Slot(int, int, str)
+    @Slot(int, int, str, bool)
+    def browseOptions(self, sort, seen, genre, descending=None):
+        self.sort = sort
+        self.sortDescending = descending
+        self.seen = seen
+        self.genre = genre.strip()[:120]
+
+    def decorate(self, items, *, resume=False):
+        rr = []
         for i in items:
-            r=dict(i);relay=self.relays.get(r['src'])
-            if not relay:continue
-            if r['src']=='plex':
-                r['poster']=relay.asset(r.get('posterPath'));r['backdrop']=relay.asset(r.get('backdropPath'))
+            r = dict(i)
+            relay = self.relays.get(r['src'])
+            if not relay:
+                continue
+            if r['src'] == 'plex':
+                r['poster'] = relay.asset(r.get('posterPath'))
+                r['backdrop'] = relay.asset(r.get('backdropPath'))
             else:
-                r['poster']=relay.url('poster',r['imgId'],r.get('posterVersion',''));r['backdrop']=relay.url('backdrop',r['backdropId'],r.get('backdropVersion',''))
-            if resume and r.get('type')=='Episode':
-                if r['src']=='plex':
-                    r['seriesPoster']=relay.asset(r.get('seriesPosterPath'))
+                r['poster'] = relay.url('poster', r['imgId'], r.get('posterVersion', ''))
+                r['backdrop'] = relay.url('backdrop', r['backdropId'], r.get('backdropVersion', ''))
+            if resume and r.get('type') == 'Episode':
+                if r['src'] == 'plex':
+                    r['seriesPoster'] = relay.asset(r.get('seriesPosterPath'))
                 elif r.get('seriesImgId'):
-                    r['seriesPoster']=relay.url('poster',quoteid(r['seriesImgId']),r.get('seriesPosterVersion',''))
+                    r['seriesPoster'] = relay.url('poster', quoteid(r['seriesImgId']), r.get('seriesPosterVersion', ''))
             r['rankingRating'] = ranking_rating(r)
-            r['scoreText']='   ·   '.join(k+' '+v for k,v in r.get('scores',{}).items())
+            r['scoreText'] = '   ·   '.join(k + ' ' + v for k, v in r.get('scores', {}).items())
             rr.append(r)
         return rr
-    @Property(int,notify=changed)
-    def artworkSession(self):return self.epoch
-    @Slot(str,result=bool)
-    def mayRetainArtwork(self,source):
-        relay=self.relays.get('plex');catalog=self.catalogs.get('plex')
+
+    @Property(int, notify=changed)
+    def artworkSession(self):
+        return self.epoch
+
+    @Slot(str, result=bool)
+    def mayRetainArtwork(self, source):
+        relay = self.relays.get('plex')
+        catalog = self.catalogs.get('plex')
         return bool(relay and catalog and relay.presented_asset(source) in catalog.live_art)
-    def all_(self,field):
+
+    def all_(self, field):
         # This entry is for GUI-thread consumers only. Workers receive their
         # own copy of the account mapping and an explicit provider preference.
-        catalogs=tuple(self.catalogs.values())
-        return merge_catalogues(catalogs,field,self.cataloguePreference)
+        catalogs = tuple(self.catalogs.values())
+        return merge_catalogues(catalogs, field, self.cataloguePreference)
+
     def homes(self):
-        lib=self.all_('library');recent=self.all_('resume')
-        rows=[('resume','Verder kijken',recent[:30]),('films','Nieuw in films',filtered(lib,'films',sort=1)[:24]),('series','Nieuw in series',filtered(lib,'series',sort=1)[:24]),('top','Best beoordeeld',top_audience(lib))]
-        return [dict(key=k,title=t,items=self.decorate(v,resume=k=='resume')) for k,t,v in rows if v]
+        lib = self.all_('library')
+        recent = self.all_('resume')
+        rows = [
+            ('resume', 'Verder kijken', recent[:30]),
+            ('films', 'Nieuw in films', filtered(lib, 'films', sort=1)[:24]),
+            ('series', 'Nieuw in series', filtered(lib, 'series', sort=1)[:24]),
+            ('top', 'Best beoordeeld', top_audience(lib)),
+        ]
+        return [dict(key=k, title=t, items=self.decorate(v, resume=k == 'resume')) for k, t, v in rows if v]
+
     @Slot()
     def home(self):
-        if not self.catalogs:return
-        self.req+=1;n=self.req;epoch=self.epoch
-        cats=tuple(self.catalogs.items())
-        initial=self.homes()
-        if initial:self.homeLoaded.emit(initial)
-        if self.epoch!=epoch or self.req!=n:return
+        if not self.catalogs:
+            return
+        self.req += 1
+        n = self.req
+        epoch = self.epoch
+        cats = tuple(self.catalogs.items())
+        initial = self.homes()
+        if initial:
+            self.homeLoaded.emit(initial)
+        if self.epoch != epoch or self.req != n:
+            return
+
         def work():
             from concurrent.futures import ThreadPoolExecutor
+
             def ref(pair):
-                try:pair[1].refresh();return True
+                try:
+                    pair[1].refresh()
+                    return True
                 except Exception as error:
-                    log_failure('catalogue-refresh',error,provider=pair[0])
+                    log_failure('catalogue-refresh', error, provider=pair[0])
                     return False
+
             with ThreadPoolExecutor(max_workers=2) as ex:
-                outcomes=list(ex.map(ref,cats))
+                outcomes = list(ex.map(ref, cats))
             return all(outcomes)
+
         def ok(complete):
             self.homeLoaded.emit(self.homes())
             if not complete:
-                self.failed.emit('refresh',self.message(
-                    'Niet alle bibliotheken konden worden vernieuwd. Laatst bekende titels blijven staan.'))
-        self.async_('browse',work,ok,lambda:n==self.req)
-    @Slot(str,str,str,int)
-    def fetch(self,section,id,query,start):
-        self.req+=1;n=self.req
-        catalogs=dict(self.catalogs)
-        if not catalogs:return
-        preferred=self.cataloguePreference
-        sort,seen,genre,descending=self.sort,self.seen,self.genre,self.sortDescending
-        search=query.strip()
+                self.failed.emit(
+                    'refresh',
+                    self.message(
+                        'Niet alle bibliotheken konden worden vernieuwd. Laatst bekende titels blijven staan.'
+                    ),
+                )
+
+        self.async_('browse', work, ok, lambda: n == self.req)
+
+    @Slot(str, str, str, int)
+    def fetch(self, section, id, query, start):
+        self.req += 1
+        n = self.req
+        catalogs = dict(self.catalogs)
+        if not catalogs:
+            return
+        preferred = self.cataloguePreference
+        sort, seen, genre, descending = self.sort, self.seen, self.genre, self.sortDescending
+        search = query.strip()
+
         def job():
-            if section=='children':
-                kind='plex' if id.startswith('p_') else 'jellyfin'
-                cat=catalogs.get(kind)
-                if cat is None:raise UserMessage('De gekozen bron is niet beschikbaar.')
+            if section == 'children':
+                kind = 'plex' if id.startswith('p_') else 'jellyfin'
+                cat = catalogs.get(kind)
+                if cat is None:
+                    raise UserMessage('De gekozen bron is niet beschikbaar.')
                 return cat.children(id[2:])
-            for kind,cat in catalogs.items():
+            for kind, cat in catalogs.items():
                 if not cat.snap:
-                    try:cat.refresh(wait_for_initial=True)
-                    except Exception as error:
-                        log_failure('catalogue-initial',error,provider=kind)
-            found=filtered(merge_catalogues(catalogs.values(),'library',preferred),section,query,
-                           sort,seen,genre,descending=descending if section in ('films','series') else None)
-            if section=='search' and search:
-                # Search owned episodes too, always on the account snapshot.
-                matches=[]
-                for kind,cat in catalogs.items():
                     try:
-                        if kind=='jellyfin':matches+=jf_rows(cat.c.items(Recursive='true',IncludeItemTypes='Episode',SearchTerm=search,Limit=120).get('Items',[]))
-                        else:matches+=cat.c.convert([x for x in cat.c.browse('/search',{'query':search,'limit':120}).get('Metadata',[]) if x.get('type')=='episode'])
+                        cat.refresh(wait_for_initial=True)
                     except Exception as error:
-                        log_failure('search-episodes',error,provider=kind)
-                found+=merge(matches,preferred)
+                        log_failure('catalogue-initial', error, provider=kind)
+            found = filtered(
+                merge_catalogues(catalogs.values(), 'library', preferred),
+                section,
+                query,
+                sort,
+                seen,
+                genre,
+                descending=descending if section in ('films', 'series') else None,
+            )
+            if section == 'search' and search:
+                # Search owned episodes too, always on the account snapshot.
+                matches = []
+                for kind, cat in catalogs.items():
+                    try:
+                        if kind == 'jellyfin':
+                            matches += jf_rows(
+                                cat.c.items(
+                                    Recursive='true', IncludeItemTypes='Episode', SearchTerm=search, Limit=120
+                                ).get('Items', [])
+                            )
+                        else:
+                            matches += cat.c.convert(
+                                [
+                                    x
+                                    for x in cat.c.browse('/search', {'query': search, 'limit': 120}).get(
+                                        'Metadata', []
+                                    )
+                                    if x.get('type') == 'episode'
+                                ]
+                            )
+                    except Exception as error:
+                        log_failure('search-episodes', error, provider=kind)
+                found += merge(matches, preferred)
             return found
+
         def loaded(rows):
             # Relay URLs and Qt model updates belong on the GUI thread, after
             # async_ has checked both the account epoch and request number.
             if section in self.libraryModels:
-                model=self.libraryModels[section];model.replace(rows);self.catalogueReady.emit(section,model)
-            else:self.content.emit(section,self.decorate(rows),id,False)
-        self.async_('browse',job,loaded,lambda:n==self.req)
-    @Slot(str,str,str,'QVariantList')
-    def previewQuality(self,ticket,id,kind,copies):
-        if not ticket or kind not in ('Movie','Episode','Series') or not id.startswith(('p_','j_')):
-            self.previews.cancel();return
-        ids=tuple(dict.fromkeys([id]+[str(x) for x in copies[:5] if str(x).startswith(('p_','j_'))]))
-        epoch=self.epoch;catalogs=dict(self.catalogs);key=(epoch,kind,ids)
+                model = self.libraryModels[section]
+                model.replace(rows)
+                self.catalogueReady.emit(section, model)
+            else:
+                self.content.emit(section, self.decorate(rows), id, False)
+
+        self.async_('browse', job, loaded, lambda: n == self.req)
+
+    @Slot(str, str, str, 'QVariantList')
+    def previewQuality(self, ticket, id, kind, copies):
+        if not ticket or kind not in ('Movie', 'Episode', 'Series') or not id.startswith(('p_', 'j_')):
+            self.previews.cancel()
+            return
+        ids = tuple(dict.fromkeys([id] + [str(x) for x in copies[:5] if str(x).startswith(('p_', 'j_'))]))
+        epoch = self.epoch
+        catalogs = dict(self.catalogs)
+        key = (epoch, kind, ids)
+
         def show(data):
-            if self.epoch!=epoch:return
-            relay=self.relays.get('plex') if id.startswith('p_') else None
+            if self.epoch != epoch:
+                return
+            relay = self.relays.get('plex') if id.startswith('p_') else None
             if relay:
-                facts=dict(data.get('facts') or {})
+                facts = dict(data.get('facts') or {})
                 if facts.get('cast'):
+
                     def photo(row):
-                        src=row.get('photo') or ''
-                        return relay.asset(src,'cast') if src else ''
-                    facts['cast']=[dict(r,rawPhoto=r.get('photo',''),photo=photo(r)) for r in facts['cast']]
-                    data=dict(data,facts=facts)
-            self.previewReady.emit(ticket,data)
-        self.previews.request(key,lambda current:read_preview(catalogs,ids,kind,current),
-            lambda _,data:self.done.emit(lambda:show(data)))
+                        src = row.get('photo') or ''
+                        return relay.asset(src, 'cast') if src else ''
 
-    @Slot(str,str,str,str)
-    def loadPerson(self,ticket,actor_id,name,raw_photo):
-        catalog=self.catalogs.get("plex");relay=self.relays.get("plex")
-        if not catalog or not relay or not re.fullmatch(r"[0-9]{1,24}",actor_id):
-            self.personReady.emit(ticket,{"titles":[]});return
-        epoch=self.epoch
-        def active():return epoch==self.epoch and self.catalogs.get("plex") is catalog
+                    facts['cast'] = [dict(r, rawPhoto=r.get('photo', ''), photo=photo(r)) for r in facts['cast']]
+                    data = dict(data, facts=facts)
+            self.previewReady.emit(ticket, data)
+
+        self.previews.request(
+            key,
+            lambda current: read_preview(catalogs, ids, kind, current),
+            lambda _, data: self.done.emit(lambda: show(data)),
+        )
+
+    @Slot(str, str, str, str)
+    def loadPerson(self, ticket, actor_id, name, raw_photo):
+        catalog = self.catalogs.get('plex')
+        relay = self.relays.get('plex')
+        if not catalog or not relay or not re.fullmatch(r'[0-9]{1,24}', actor_id):
+            self.personReady.emit(ticket, {'titles': []})
+            return
+        epoch = self.epoch
+
+        def active():
+            return epoch == self.epoch and self.catalogs.get('plex') is catalog
+
         def titles():
-            try:return library_credits(catalog.c,actor_id,name)
-            except (OSError,ValueError,TypeError,KeyError):return []
-        def show(rows):
-            decorated=self.decorate(rows)
-            for record in decorated:
-                if record.get("creditRole"):
-                    record["creditCaption"]=record["creditRole"]
-            self.personReady.emit(ticket,dict(titles=decorated,portrait=relay.asset(raw_photo,'castfull') if raw_photo else ""))
-        self.async_("person",titles,show,active)
-        self.async_("person",lambda:public_profile(name[:120],raw_photo),lambda data:self.personReady.emit(ticket,data) if data else None,active)
+            try:
+                return library_credits(catalog.c, actor_id, name)
+            except (OSError, ValueError, TypeError, KeyError):
+                return []
 
-    @Slot(str,bool)
-    def markPlexWatched(self,id,watched):
-        cat=self.catalogs.get('plex')
-        if not cat or not re.fullmatch(r'p_[0-9]{1,24}',id):
-            self.watchStatusReady.emit(id,{},self.message("Dit item kan niet als bekeken worden gemarkeerd."));return
-        epoch=self.epoch
+        def show(rows):
+            decorated = self.decorate(rows)
+            for record in decorated:
+                if record.get('creditRole'):
+                    record['creditCaption'] = record['creditRole']
+            self.personReady.emit(
+                ticket, dict(titles=decorated, portrait=relay.asset(raw_photo, 'castfull') if raw_photo else '')
+            )
+
+        self.async_('person', titles, show, active)
+        self.async_(
+            'person',
+            lambda: public_profile(name[:120], raw_photo),
+            lambda data: self.personReady.emit(ticket, data) if data else None,
+            active,
+        )
+
+    @Slot(str, bool)
+    def markPlexWatched(self, id, watched):
+        cat = self.catalogs.get('plex')
+        if not cat or not re.fullmatch(r'p_[0-9]{1,24}', id):
+            self.watchStatusReady.emit(id, {}, self.message('Dit item kan niet als bekeken worden gemarkeerd.'))
+            return
+        epoch = self.epoch
+
         def job():
-            try:return cat.c.set_watched(id[2:],watched),""
-            except (OSError,ValueError,TypeError,KeyError):return {},"Plex kon de bekekenstatus niet bevestigen."
+            try:
+                return cat.c.set_watched(id[2:], watched), ''
+            except (OSError, ValueError, TypeError, KeyError):
+                return {}, 'Plex kon de bekekenstatus niet bevestigen.'
+
         def ok(result):
-            data,error=result
+            data, error = result
             if data:
                 with cat.lock:
-                    snap=dict(cat.snap)
-                    for key in ('library','resume'):
-                        snap[key]=[dict(r,**data) if r.get('id')==id else r for r in snap.get(key,[])
-                                   if not (key=='resume' and r.get('id')==id and not data.get('progress'))]
-                    cat.snap=snap
+                    snap = dict(cat.snap)
+                    for key in ('library', 'resume'):
+                        snap[key] = [
+                            dict(r, **data) if r.get('id') == id else r
+                            for r in snap.get(key, [])
+                            if not (key == 'resume' and r.get('id') == id and not data.get('progress'))
+                        ]
+                    cat.snap = snap
                 self.previews.cancel()
-            self.watchStatusReady.emit(id,data,self.message(error))
-        self.async_('watch',job,ok,lambda:self.epoch==epoch and self.catalogs.get('plex') is cat)
+            self.watchStatusReady.emit(id, data, self.message(error))
 
-    @Slot(int,str)
-    def lookupNextEpisode(self,ticket,id):
-        src='plex' if id.startswith('p_') else 'jellyfin' if id.startswith('j_') else ''
-        catalog=self.catalogs.get(src)
-        if not catalog:return
+        self.async_('watch', job, ok, lambda: self.epoch == epoch and self.catalogs.get('plex') is cat)
+
+    @Slot(int, str)
+    def lookupNextEpisode(self, ticket, id):
+        src = 'plex' if id.startswith('p_') else 'jellyfin' if id.startswith('j_') else ''
+        catalog = self.catalogs.get(src)
+        if not catalog:
+            return
+
         def work():
             # Discovery is optional and must never disrupt current playback.
-            try:return next_episode(catalog,id[2:])
-            except (OSError,ValueError,TypeError,KeyError):return {}
+            try:
+                return next_episode(catalog, id[2:])
+            except (OSError, ValueError, TypeError, KeyError):
+                return {}
+
         def ok(row):
-            rows=self.decorate([row]) if row else []
-            self.nextEpisodeReady.emit(ticket,rows[0] if rows else {})
-        self.async_('nextEpisode',work,ok)
+            rows = self.decorate([row]) if row else []
+            self.nextEpisodeReady.emit(ticket, rows[0] if rows else {})
 
-    @Slot(int,str)
-    def lookupEpisodeShelf(self,ticket,id):
-        src='plex' if id.startswith('p_') else 'jellyfin' if id.startswith('j_') else ''
-        catalog=self.catalogs.get(src)
+        self.async_('nextEpisode', work, ok)
+
+    @Slot(int, str)
+    def lookupEpisodeShelf(self, ticket, id):
+        src = 'plex' if id.startswith('p_') else 'jellyfin' if id.startswith('j_') else ''
+        catalog = self.catalogs.get(src)
         if not catalog:
-            self.episodeShelfReady.emit(ticket,[]);return
-        req=self.playReq
-        def work():
-            try:return season_episodes(catalog,id[2:])
-            except (OSError,ValueError,TypeError,KeyError,AttributeError):return []
-        self.async_('episodeShelf',work,lambda rows:self.episodeShelfReady.emit(ticket,rows),
-                    lambda:req==self.playReq and self.playing is not None)
+            self.episodeShelfReady.emit(ticket, [])
+            return
+        req = self.playReq
 
-    @Property(str,notify=changed)
-    def playbackQuality(self):return self.selectedQuality
+        def work():
+            try:
+                return season_episodes(catalog, id[2:])
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                return []
+
+        self.async_(
+            'episodeShelf',
+            work,
+            lambda rows: self.episodeShelfReady.emit(ticket, rows),
+            lambda: req == self.playReq and self.playing is not None,
+        )
+
+    @Property(str, notify=changed)
+    def playbackQuality(self):
+        return self.selectedQuality
+
     @Slot(str)
-    def preparePlay(self,id):self.preparePlayWithCopies(id,[])
-    @Slot(str,'QVariantList')
-    def preparePlayWithCopies(self,id,hints):
-        self._prepare_with_subtitle(id,hints,"",False)
-    @Slot(str,'QVariantList',str,bool)
-    def preparePlayWithSubtitle(self,id,hints,key,software):
-        self._prepare_with_subtitle(id,hints,key,software)
+    def preparePlay(self, id):
+        self.preparePlayWithCopies(id, [])
+
+    @Slot(str, 'QVariantList')
+    def preparePlayWithCopies(self, id, hints):
+        self._prepare_with_subtitle(id, hints, '', False)
+
+    @Slot(str, 'QVariantList', str, bool)
+    def preparePlayWithSubtitle(self, id, hints, key, software):
+        self._prepare_with_subtitle(id, hints, key, software)
+
     @Slot(result=str)
     def playbackItemId(self):
-        if not self.playing:return ''
-        return getattr(self,'resolvedPlaybackId','')
+        if not self.playing:
+            return ''
+        return getattr(self, 'resolvedPlaybackId', '')
 
     @Slot(result='QVariantMap')
     def playbackSubtitleChoice(self):
-        return getattr(self,'requestedSubtitle',{})
+        return getattr(self, 'requestedSubtitle', {})
 
-    def _prepare_with_subtitle(self,id,hints,key,software):
-        self.requestedSubtitle={}
-        self.pendingLaunch=None;self.playReq+=1;req=self.playReq
-        src='plex' if id.startswith('p_') else 'jellyfin'
-        catalogs=dict(self.catalogs);relays=dict(self.relays);preference=self.cataloguePreference;preferred_source=self.preferred
-        if not (src in catalogs and id.startswith(('p_','j_'))):
-            self.failed.emit('play',self.message('De gekozen bron is niet beschikbaar.'));return
-        rid=quoteid(id[2:]);hints=tuple(str(x) for x in hints[:6])
-        def work():return resolve_quality(catalogs,src,rid,preference,hints,original_only=bool(key) or getattr(self,'hdr_source_preview',False),preferred_source=preferred_source)
+    def _prepare_with_subtitle(self, id, hints, key, software):
+        self.requestedSubtitle = {}
+        self.pendingLaunch = None
+        self.playReq += 1
+        req = self.playReq
+        src = 'plex' if id.startswith('p_') else 'jellyfin'
+        catalogs = dict(self.catalogs)
+        relays = dict(self.relays)
+        preference = self.cataloguePreference
+        preferred_source = self.preferred
+        if not (src in catalogs and id.startswith(('p_', 'j_'))):
+            self.failed.emit('play', self.message('De gekozen bron is niet beschikbaar.'))
+            return
+        rid = quoteid(id[2:])
+        hints = tuple(str(x) for x in hints[:6])
+
+        def work():
+            return resolve_quality(
+                catalogs,
+                src,
+                rid,
+                preference,
+                hints,
+                original_only=bool(key) or getattr(self, 'hdr_source_preview', False),
+                preferred_source=preferred_source,
+            )
+
         def ok(v):
-            choice,name,ms=v
-            c=catalogs[choice.provider].c;relay=relays[choice.provider]
-            extras=[];plex=choice.provider=='plex'
+            choice, name, ms = v
+            c = catalogs[choice.provider].c
+            relay = relays[choice.provider]
+            extras = []
+            plex = choice.provider == 'plex'
             for st in choice.streams:
                 if plex:
-                    path=plex_text_sidecar(st)
-                    if str(st.get('streamType'))=='3' and path:
-                        extras.append((self.sidecarLabel(st,True),path))
-                elif st.get('Type')=='Subtitle' and st.get('IsExternal') and st.get('IsTextSubtitleStream',True) and isinstance(st.get('Index'),int):
+                    path = plex_text_sidecar(st)
+                    if str(st.get('streamType')) == '3' and path:
+                        extras.append((self.sidecarLabel(st, True), path))
+                elif (
+                    st.get('Type') == 'Subtitle'
+                    and st.get('IsExternal')
+                    and st.get('IsTextSubtitleStream', True)
+                    and isinstance(st.get('Index'), int)
+                ):
                     # Prefer the source text before a lossy WebVTT conversion
                     # can discard drawing controls but retain their coordinates.
-                    codec=str(st.get('Codec','')).lower()
-                    ext=codec if codec in ('ass','ssa') else 'vtt'
-                    extras.append((self.sidecarLabel(st),'/Videos/'+choice.id+'/'+choice.version_id+'/Subtitles/'+str(st['Index'])+'/0/Stream.'+ext))
+                    codec = str(st.get('Codec', '')).lower()
+                    ext = codec if codec in ('ass', 'ssa') else 'vtt'
+                    extras.append(
+                        (
+                            self.sidecarLabel(st),
+                            '/Videos/'
+                            + choice.id
+                            + '/'
+                            + choice.version_id
+                            + '/Subtitles/'
+                            + str(st['Index'])
+                            + '/0/Stream.'
+                            + ext,
+                        )
+                    )
             if key:
-                try:self.requestedSubtitle=subtitle_selection(choice.streams,key,[path for _,path in extras],software)
-                except ValueError as ex:self.failed.emit('play',self.errorMessage(ex,'Het gekozen ondertitelspoor is niet beschikbaar.'));return
+                try:
+                    self.requestedSubtitle = subtitle_selection(
+                        choice.streams, key, [path for _, path in extras], software
+                    )
+                except ValueError as ex:
+                    self.failed.emit('play', self.errorMessage(ex, 'Het gekozen ondertitelspoor is niet beschikbaar.'))
+                    return
             if plex:
-                url=relay.asset(choice.route,'part')
-                report=dict(ItemId=choice.id,Duration=choice.item.duration)
+                url = relay.asset(choice.route, 'part')
+                report = dict(ItemId=choice.id, Duration=choice.item.duration)
             else:
-                url=relay.stream(choice.id,choice.version_id)
-                report=dict(ItemId=choice.id,MediaSourceId=choice.version_id,PlaySessionId=choice.session,PlayMethod='DirectPlay',CanSeek=True)
-            self.trackInfo=self.trackLabels(choice.streams,plex);self.externalTracks=extras;self.subid+=1;self.sub=Track([])
-            self.resolvedPlaybackId=('p_' if plex else 'j_')+choice.id
-            self.playing=(c,report);self.selectedQuality=choice.video.label(choice.provider)
-            self.sourceCadence=(url,stream_rate(choice.streams,plex))
-            self.sdrSource=(url,prefers_planar_sdr(choice))
-            self.changed.emit();self.playReady.emit(url,name,ms)
-            if choice.item.type=='episode':
-                session=self.playing
+                url = relay.stream(choice.id, choice.version_id)
+                report = dict(
+                    ItemId=choice.id,
+                    MediaSourceId=choice.version_id,
+                    PlaySessionId=choice.session,
+                    PlayMethod='DirectPlay',
+                    CanSeek=True,
+                )
+            self.trackInfo = self.trackLabels(choice.streams, plex)
+            self.externalTracks = extras
+            self.subid += 1
+            self.sub = Track([])
+            self.resolvedPlaybackId = ('p_' if plex else 'j_') + choice.id
+            self.playing = (c, report)
+            self.selectedQuality = choice.video.label(choice.provider)
+            self.sourceCadence = (url, stream_rate(choice.streams, plex))
+            self.sdrSource = (url, prefers_planar_sdr(choice))
+            self.changed.emit()
+            self.playReady.emit(url, name, ms)
+            if choice.item.type == 'episode':
+                session = self.playing
+
                 def intro_work():
-                    try:return intro_segments(choice.provider,c,choice.id,choice.version_id)
-                    except (OSError,ValueError,TypeError,KeyError,AttributeError):return []
-                self.async_('intro',intro_work,lambda marks:self.introSegmentsReady.emit(url,marks),
-                            lambda:req==self.playReq and self.playing is session)
-        self.async_('play',work,ok,lambda:req==self.playReq)
+                    try:
+                        return intro_segments(choice.provider, c, choice.id, choice.version_id)
+                    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                        return []
+
+                self.async_(
+                    'intro',
+                    intro_work,
+                    lambda marks: self.introSegmentsReady.emit(url, marks),
+                    lambda: req == self.playReq and self.playing is session,
+                )
+
+        self.async_('play', work, ok, lambda: req == self.playReq)
+
     @Slot(result='QVariantList')
-    def extraTracks(self):return [t for t,_ in self.externalTracks]
+    def extraTracks(self):
+        return [t for t, _ in self.externalTracks]
+
     @Slot(int)
-    def pickSubtitle(self,index):
-        self.subid+=1;generation=self.subid;self.sub=Track([])
-        if not self.playing or not (0<=index<len(self.externalTracks)):return
-        c=self.playing[0];path=self.externalTracks[index][1]
+    def pickSubtitle(self, index):
+        self.subid += 1
+        generation = self.subid
+        self.sub = Track([])
+        if not self.playing or not (0 <= index < len(self.externalTracks)):
+            return
+        c = self.playing[0]
+        path = self.externalTracks[index][1]
+
         def job():
-            paths=[path]
-            if path.endswith(('/Stream.ass','/Stream.ssa')):
-                paths.append(path[:-3]+'vtt')
+            paths = [path]
+            if path.endswith(('/Stream.ass', '/Stream.ssa')):
+                paths.append(path[:-3] + 'vtt')
             for candidate in paths:
                 try:
-                    with c.request(candidate,headers={'Accept':'text/vtt, */*'}) as f:raw=f.read(4*1024*1024+1)
+                    with c.request(candidate, headers={'Accept': 'text/vtt, */*'}) as f:
+                        raw = f.read(4 * 1024 * 1024 + 1)
                 except urllib.error.HTTPError as error:
-                    if candidate!=paths[-1] and error.code in (400,404,406,415):continue
+                    if candidate != paths[-1] and error.code in (400, 404, 406, 415):
+                        continue
                     raise
-                if len(raw)>4*1024*1024:raise UserMessage('Het ondertitelbestand is te groot.')
-                encoding='utf-16' if raw.startswith((b'\xff\xfe',b'\xfe\xff')) else 'utf-8-sig'
-                cues=parse(raw.decode(encoding,errors='replace'))
-                if cues:return Track(cues)
+                if len(raw) > 4 * 1024 * 1024:
+                    raise UserMessage('Het ondertitelbestand is te groot.')
+                encoding = 'utf-16' if raw.startswith((b'\xff\xfe', b'\xfe\xff')) else 'utf-8-sig'
+                cues = parse(raw.decode(encoding, errors='replace'))
+                if cues:
+                    return Track(cues)
             raise UserMessage('Geen leesbare ondertitels in dit spoor.')
-        self.async_('subs',job,lambda v:setattr(self,'sub',v),lambda:generation==self.subid)
-    @Slot(int,result=str)
-    def subtitleAt(self,ms):return self.sub.at(ms)
-    @Slot(str,int,bool)
-    def report(self,event,ms,paused):
-        if self.playing and event in ('','/Progress','/Stopped'):
-            c,p=self.playing;self.reports.put((c,event,dict(p,PositionTicks=max(0,ms)*10000,IsPaused=paused)))
-            if event=='/Stopped':self._endPlayback()
+
+        self.async_('subs', job, lambda v: setattr(self, 'sub', v), lambda: generation == self.subid)
+
+    @Slot(int, result=str)
+    def subtitleAt(self, ms):
+        return self.sub.at(ms)
+
+    @Slot(str, int, bool)
+    def report(self, event, ms, paused):
+        if self.playing and event in ('', '/Progress', '/Stopped'):
+            c, p = self.playing
+            self.reports.put((c, event, dict(p, PositionTicks=max(0, ms) * 10000, IsPaused=paused)))
+            if event == '/Stopped':
+                self._endPlayback()
+
     @Slot(result='QVariantList')
-    def genres(self):return sorted({str(g) for row in self.all_('library') for g in row.get('genres',[])},key=str.casefold)
-    @Property(str,notify=changed)
-    def activeExternal(self):return self.ext
+    def genres(self):
+        return sorted({str(g) for row in self.all_('library') for g in row.get('genres', [])}, key=str.casefold)
+
+    @Property(str, notify=changed)
+    def activeExternal(self):
+        return self.ext
+
     @Slot()
     def returnHere(self):
-        if self.pads:self.pads.active=True
-        if not self.proc:return
+        if self.pads:
+            self.pads.active = True
+        if not self.proc:
+            return
         try:
             from .launch import validate_argv
-            path=self.cfg.parent/'apps.json'
-            if not path.is_file() or path.is_symlink() or path.stat().st_mode & 0o022:return
-            cmd=json.loads(path.read_text()).get('returnCommands',{}).get(self.ext)
+
+            path = self.cfg.parent / 'apps.json'
+            if not path.is_file() or path.is_symlink() or path.stat().st_mode & 0o022:
+                return
+            cmd = json.loads(path.read_text()).get('returnCommands', {}).get(self.ext)
             if cmd:
-                argv=validate_argv(cmd);QProcess.startDetached(argv[0],argv[1:])
-        except (ValueError,OSError):self.failed.emit('launch',self.message('De ingestelde terugkeeropdracht kon niet starten.'))
+                argv = validate_argv(cmd)
+                QProcess.startDetached(argv[0], argv[1:])
+        except (ValueError, OSError):
+            self.failed.emit('launch', self.message('De ingestelde terugkeeropdracht kon niet starten.'))
+
     @Slot(str)
-    def launch(self,app):
-        if self.mediaScreenActive:return
+    def launch(self, app):
+        if self.mediaScreenActive:
+            return
         # Let any in-flight HDMI mode restore finish
         # before the external process takes the screen, without blocking Qt.
         self.cadence.release()
         if self.cadence.restoring():
-            if self.pendingLaunch!=app:
-                self.pendingLaunch=app
-                QTimer.singleShot(60,lambda:self._launchAfterRestore(app))
+            if self.pendingLaunch != app:
+                self.pendingLaunch = app
+                QTimer.singleShot(60, lambda: self._launchAfterRestore(app))
             return
-        self.pendingLaunch=None
-        if self.proc and self.ext==app:
-            self.childStarted.emit(app);return
+        self.pendingLaunch = None
+        if self.proc and self.ext == app:
+            self.childStarted.emit(app)
+            return
         if self.proc:
-            self.failed.emit('launch',self.message('Er draait al een externe app. Sluit die eerst af om een andere te starten.'));return
-        try:argv=resolve(app,self.cfg.parent/'apps.json')
-        except Exception as exc:self.failed.emit('launch',self.errorMessage(exc,'De toepassing kon niet starten.'));return
+            self.failed.emit(
+                'launch', self.message('Er draait al een externe app. Sluit die eerst af om een andere te starten.')
+            )
+            return
+        try:
+            argv = resolve(app, self.cfg.parent / 'apps.json')
+        except Exception as exc:
+            self.failed.emit('launch', self.errorMessage(exc, 'De toepassing kon niet starten.'))
+            return
         import subprocess
-        try:p=subprocess.Popen(argv,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
-        except (OSError,ValueError,subprocess.SubprocessError):self.failed.emit('launch',self.message('De toepassing kon niet starten.'));return
-        self.proc=p;self.ext=app;self.changed.emit()
-        if self.pads:self.pads.active=False
+
+        try:
+            p = subprocess.Popen(
+                argv,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except (OSError, ValueError, subprocess.SubprocessError):
+            self.failed.emit('launch', self.message('De toepassing kon niet starten.'))
+            return
+        self.proc = p
+        self.ext = app
+        self.changed.emit()
+        if self.pads:
+            self.pads.active = False
         self.childStarted.emit(app)
-        timer=QTimer(self);timer.setInterval(160)
+        timer = QTimer(self)
+        timer.setInterval(160)
+
         def poll():
-            if p.poll() is None:return
-            timer.stop();timer.deleteLater()
-            if self.proc!=p:return
-            self.proc=None;self.ext='';self.changed.emit()
-            if self.pads:self.pads.active=True
-            self.restored.emit(app);self.nudgeFocus()
-            if p.returncode:self.failed.emit('launch',self.message(getattr(p,'exit_message','De externe app is afgesloten met een fout.')))
-        timer.timeout.connect(poll);timer.start()
-    def _launchAfterRestore(self,app):
-        if self.pendingLaunch!=app:return
-        self.pendingLaunch=None
+            if p.poll() is None:
+                return
+            timer.stop()
+            timer.deleteLater()
+            if self.proc != p:
+                return
+            self.proc = None
+            self.ext = ''
+            self.changed.emit()
+            if self.pads:
+                self.pads.active = True
+            self.restored.emit(app)
+            self.nudgeFocus()
+            if p.returncode:
+                self.failed.emit(
+                    'launch', self.message(getattr(p, 'exit_message', 'De externe app is afgesloten met een fout.'))
+                )
+
+        timer.timeout.connect(poll)
+        timer.start()
+
+    def _launchAfterRestore(self, app):
+        if self.pendingLaunch != app:
+            return
+        self.pendingLaunch = None
         self.launch(app)
 
     def close(self):
-        self.sdrOutput.route(False,None,None)
-        self.pendingLaunch=None;self.cadence.release()
+        self.sdrOutput.route(False, None, None)
+        self.pendingLaunch = None
+        self.cadence.release()
         self.displayIdle.close()
-        if self.pads:self.pads.close()
-        for r in self.relays.values():r.close()
+        if self.pads:
+            self.pads.close()
+        for r in self.relays.values():
+            r.close()
         self.reports.put(None)
 
+
 def main(existing_app=None, boot_ready=None):
-    parser=argparse.ArgumentParser();parser.add_argument('--windowed',action='store_true');parser.add_argument('--no-gamepad',action='store_true');parser.add_argument('--self-check',action='store_true');engine=parser.add_mutually_exclusive_group();engine.add_argument('--film-os-player-socket',metavar='PATH');engine.add_argument('--film-os-sdr',action='store_true');engine.add_argument('--film-os-hdr-preview',action='store_true');args=parser.parse_args()
-    app=existing_app or QGuiApplication(sys.argv[:1]);app.setApplicationName('Marquee');app.setApplicationDisplayName('Marquee');app.setDesktopFileName('nl.tapvaro.MarqueeBeelink');app.setOrganizationName('Tapvaro')
-    pointer=TVPointer(app);app.aboutToQuit.connect(pointer.close)
-    can_match=(not (args.film_os_player_socket or args.film_os_sdr or args.film_os_hdr_preview) and not args.windowed and not args.self_check and app.platformName().startswith('wayland')
-               and os.environ.get('XDG_SESSION_TYPE')=='wayland'
-               and 'kde' in os.environ.get('XDG_CURRENT_DESKTOP','').lower().split(':'))
-    b=Backend(allow_display=can_match);b.hdr_source_preview=args.film_os_hdr_preview;b.pads=None if args.no_gamepad else Pads(b)
-    e=QQmlApplicationEngine();e.rootContext().setContextProperty('hub',b);e.rootContext().setContextProperty('windowed',args.windowed)
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--windowed', action='store_true')
+    parser.add_argument('--no-gamepad', action='store_true')
+    parser.add_argument('--self-check', action='store_true')
+    engine = parser.add_mutually_exclusive_group()
+    engine.add_argument('--film-os-player-socket', metavar='PATH')
+    engine.add_argument('--film-os-sdr', action='store_true')
+    engine.add_argument('--film-os-hdr-preview', action='store_true')
+    args = parser.parse_args()
+    app = existing_app or QGuiApplication(sys.argv[:1])
+    app.setApplicationName('Marquee')
+    app.setApplicationDisplayName('Marquee')
+    app.setDesktopFileName('nl.tapvaro.MarqueeBeelink')
+    app.setOrganizationName('Tapvaro')
+    pointer = TVPointer(app)
+    app.aboutToQuit.connect(pointer.close)
+    can_match = (
+        not (args.film_os_player_socket or args.film_os_sdr or args.film_os_hdr_preview)
+        and not args.windowed
+        and not args.self_check
+        and app.platformName().startswith('wayland')
+        and os.environ.get('XDG_SESSION_TYPE') == 'wayland'
+        and 'kde' in os.environ.get('XDG_CURRENT_DESKTOP', '').lower().split(':')
+    )
+    b = Backend(allow_display=can_match)
+    b.hdr_source_preview = args.film_os_hdr_preview
+    b.pads = None if args.no_gamepad else Pads(b)
+    e = QQmlApplicationEngine()
+    e.rootContext().setContextProperty('hub', b)
+    e.rootContext().setContextProperty('windowed', args.windowed)
     e.setUiLanguage(b.interfaceLanguage)
+
     def update_language():
-        if e.uiLanguage()!=b.interfaceLanguage:
+        if e.uiLanguage() != b.interfaceLanguage:
             e.setUiLanguage(b.interfaceLanguage)
+
     b.changed.connect(update_language)
     from .film_os_player import FilmOSPlayer
-    b.standalone_image=bool(args.film_os_player_socket) and Path('/opt/nachtzaal/bin/session').is_file()
-    native=FilmOSPlayer(args.film_os_player_socket,app) if args.film_os_player_socket else None
+
+    b.standalone_image = bool(args.film_os_player_socket) and Path('/opt/nachtzaal/bin/session').is_file()
+    native = FilmOSPlayer(args.film_os_player_socket, app) if args.film_os_player_socket else None
     if args.film_os_sdr or args.film_os_hdr_preview:
         from .film_os_sdr import SDRPlayer
-        native=SDRPlayer(app,hdr_preview=args.film_os_hdr_preview)
+
+        native = SDRPlayer(app, hdr_preview=args.film_os_hdr_preview)
         native.installFrameProvider(e)
-    e.rootContext().setContextProperty('filmOSPlayer',native)
-    if native is not None: app.aboutToQuit.connect(native.shutdown)
-    e.load(QUrl.fromLocalFile(str(Path(__file__).parent/'qml'/'Main.qml')))
-    if not e.rootObjects():return 2
+    e.rootContext().setContextProperty('filmOSPlayer', native)
+    if native is not None:
+        app.aboutToQuit.connect(native.shutdown)
+    e.load(QUrl.fromLocalFile(str(Path(__file__).parent / 'qml' / 'Main.qml')))
+    if not e.rootObjects():
+        return 2
     from .remote_keys import RemoteKeys
-    window=e.rootObjects()[0]
-    remote_keys=RemoteKeys(window)
-    update_ready=os.environ.get("NACHTZAAL_UPDATE_READY")
+
+    window = e.rootObjects()[0]
+    remote_keys = RemoteKeys(window)
+    update_ready = os.environ.get('NACHTZAAL_UPDATE_READY')
     if update_ready:
+
         def mark_ready():
             if window.isVisible():
                 Path(update_ready).touch(mode=0o600)
+
         def after_first_frame():
             window.frameSwapped.disconnect(after_first_frame)
             QTimer.singleShot(3000, mark_ready)
-        window.frameSwapped.connect(after_first_frame,Qt.ConnectionType.QueuedConnection)
+
+        window.frameSwapped.connect(after_first_frame, Qt.ConnectionType.QueuedConnection)
     if boot_ready is not None:
-        window=e.rootObjects()[0]
-        ready=False
+        window = e.rootObjects()[0]
+        ready = False
+
         def overlay_done():
             nonlocal ready
-            if ready:return
-            ready=True
+            if ready:
+                return
+            ready = True
             window.frameSwapped.disconnect(overlay_done)
             boot_ready()
-        window.frameSwapped.connect(overlay_done,Qt.ConnectionType.QueuedConnection)
+
+        window.frameSwapped.connect(overlay_done, Qt.ConnectionType.QueuedConnection)
         # A compositor that never emits a swap must not trap the UI under splash.
-        QTimer.singleShot(2000,overlay_done)
+        QTimer.singleShot(2000, overlay_done)
     app.aboutToQuit.connect(b.close)
-    if args.self_check:QTimer.singleShot(100,app.quit)
-    result=app.exec()
+    if args.self_check:
+        QTimer.singleShot(100, app.quit)
+    result = app.exec()
     # Destroy the QML tree while its context objects (especially hub) still exist.
-    e.deleteLater();app.sendPostedEvents(e,QEvent.Type.DeferredDelete)
+    e.deleteLater()
+    app.sendPostedEvents(e, QEvent.Type.DeferredDelete)
     return result
-if __name__=='__main__':sys.exit(main())
+
+
+if __name__ == '__main__':
+    sys.exit(main())

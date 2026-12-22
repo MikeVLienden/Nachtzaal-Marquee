@@ -1,4 +1,5 @@
 """Find the next available regular episode in the selected server's own series."""
+
 from .core import quoteid
 
 
@@ -36,9 +37,14 @@ def next_episode(catalog, episode_id):
         ranked = {}
         for row in rows:
             ep = number(row.get('episode'))
-            if (row.get('type') == 'Episode' and row.get('available', True) and
-                row.get('id', '').startswith(prefix) and row['id'] != prefix + episode_id and
-                number(row.get('season')) == expected_season and ep > after):
+            if (
+                row.get('type') == 'Episode'
+                and row.get('available', True)
+                and row.get('id', '').startswith(prefix)
+                and row['id'] != prefix + episode_id
+                and number(row.get('season')) == expected_season
+                and ep > after
+            ):
                 ranked.setdefault(ep, {})[row['id']] = row
         if not ranked:
             return {}
@@ -58,7 +64,7 @@ def next_episode(catalog, episode_id):
         n = number(row.get('season'))
         id = row.get('id', '')
         if row.get('type') == 'Season' and n > season and id.startswith(prefix):
-            future.setdefault(n, set()).add(id[len(prefix):])
+            future.setdefault(n, set()).add(id[len(prefix) :])
     for n in sorted(future)[:3]:
         if len(future[n]) != 1:
             return {}
@@ -78,7 +84,9 @@ def season_episodes(catalog, episode_id):
     if (item.get('type') if plex else item.get('Type')) != ('episode' if plex else 'Episode'):
         return []
     raw_season = item.get('parentIndex' if plex else 'ParentIndexNumber')
-    if type(raw_season) is not int and not (isinstance(raw_season, str) and raw_season.isascii() and raw_season.isdecimal()):
+    if type(raw_season) is not int and not (
+        isinstance(raw_season, str) and raw_season.isascii() and raw_season.isdecimal()
+    ):
         return []
     season = number(raw_season)
     season_id = item.get('parentRatingKey' if plex else 'SeasonId') or item.get('ParentId')
@@ -88,9 +96,14 @@ def season_episodes(catalog, episode_id):
     found = {}
     for row in rows:
         ident = row.get('id', '')
-        if (row.get('type') != 'Episode' or not row.get('available', True) or
-                not isinstance(ident, str) or not ident.startswith(prefix) or
-                row.get('season') is None or number(row.get('season')) != season):
+        if (
+            row.get('type') != 'Episode'
+            or not row.get('available', True)
+            or not isinstance(ident, str)
+            or not ident.startswith(prefix)
+            or row.get('season') is None
+            or number(row.get('season')) != season
+        ):
             continue
         try:
             quoteid(ident[2:])
@@ -98,6 +111,6 @@ def season_episodes(catalog, episode_id):
             continue
         found.setdefault(ident, row)
     # A missing current row means the server did not return this actual season.
-    if prefix+episode_id not in found:
+    if prefix + episode_id not in found:
         return []
     return sorted(found.values(), key=lambda row: (number(row.get('episode')), row['id']))
