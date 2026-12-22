@@ -24,13 +24,23 @@ See [Marquee releases](https://github.com/MikeVLienden/Nachtzaal-Marquee/release
 
 ### Optional real demo tests
 
-Run `python3 run-tests.py --demo-dir /path/to/demo-clips` to check the eleven
+Run `python3 run-tests.py --demo-dir /path/to/demo-clips` to check all nineteen
 real-media fixtures listed in `tests/demo_regression.py` in addition to the
 regular tests. Nothing is downloaded or added to Git. Omit `--demo-dir` to
 skip the real-media suite automatically; `--no-media` skips generated media
 tests as well and cannot be combined with `--demo-dir`. When explicitly
 requested, a missing or incompatible clip fails the run; additional unrelated
 files are ignored.
+
+The real-demo suite is optional for routine development, **mandatory for signed
+app packages and full USB image release builds**. Both build entrypoints run the
+complete regression suite and lint before creating artifacts. See the [release
+build instructions](docs/beta2.md).
+
+Tests differentiate Dolby Vision P7 MEL and FEL by the [Dolby RPU residual parameters](https://ott.dolby.com/OnDelKits/Dolby_Vision_Online_Delivery_Kit/v1/Documentation/Specs/Visio_Profiles/help_files/topics/c_differ_mel_non.html) and check P8.4's HLG base and variable cadence without inventing a
+fixed refresh rate. Audio checks cover DTS-HD MA/HR, DTS:X, DD+, TrueHD,
+Atmos and the AC-3 secondary track; Marquee's source badges are tested with
+representative Plex and Jellyfin metadata derived from the probes.
 
 A compatible FFmpeg and ffprobe on PATH (verified with 6.1.1) check stream
 metadata, initial decoded video frames and up to one second of audio per clip.

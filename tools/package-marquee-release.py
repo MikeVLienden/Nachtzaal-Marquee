@@ -4,6 +4,7 @@
 import argparse
 import ast
 import json
+import os
 import subprocess
 import sys
 import zipfile
@@ -12,6 +13,7 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root))
 from app.releases import ABI, MAX_ZIP, SIG, TAG_RE, ZIP
+from tools.build_check import GateError, preflight
 
 
 def main():
@@ -19,6 +21,8 @@ def main():
     cli.add_argument('tag')
     cli.add_argument('out', type=Path)
     cli.add_argument('--key', required=True, type=Path)
+    cli.add_argument('--demo-dir', type=Path, default=os.environ.get('NACHTZAAL_DEMO_DIR'))
+    cli.add_argument('--os-source', type=Path, default=os.environ.get('NACHTZAAL_OS_SOURCE'))
     args = cli.parse_args()
     version = next(
         ast.literal_eval(node.value)
@@ -28,6 +32,12 @@ def main():
     )
     if not TAG_RE.fullmatch(args.tag) or args.tag.removeprefix('v') != version:
         cli.error('tag must match app/version.py')
+    if args.demo_dir is None:
+        cli.error('--demo-dir or NACHTZAAL_DEMO_DIR is mandatory for a release build')
+    try:
+        preflight(root, args.demo_dir, args.os_source)
+    except (GateError, OSError, subprocess.SubprocessError) as error:
+        cli.error(f'Build gate failed: {error}')
     args.out.mkdir(parents=True, exist_ok=True)
     asset = args.out / ZIP
     sig = args.out / SIG

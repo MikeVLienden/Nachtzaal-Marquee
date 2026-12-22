@@ -30,11 +30,24 @@ explains that no release source is configured. Do not put either the signing
 private key or user data in GitHub or in an image.
 
 Create the Ed25519 key in private release infrastructure, retain the private key
-there, and give the packer only its public key. From a clean source checkout run:
+there, and give the packer only its public key. Official release builds run
+the full real-media, synthetic-media and UI regressions, Python/QML lint,
+and the OS tests (when an OS checkout is supplied) before signing. Install
+`requirements-test.txt` in a virtual environment and provide the 19 required
+local demo clips. A missing clip or failed suite blocks the build and no
+signed package is created. The clips remain private and are never bundled.
+
+From a clean source checkout, using the test virtual environment, run:
 
 ```sh
-python3 tools/package-marquee-release.py v0.4.0-beta.2 /private/release-assets --key /private/release-key.pem
+python3 tools/package-marquee-release.py vVERSION /private/release-assets \
+  --key /private/release-key.pem --demo-dir /path/to/demo-clips --os-source ../Nachtzaal-OS
 ```
+
+Replace `vVERSION` with the exact app version tag. The local demo and OS paths
+may also be supplied through `NACHTZAAL_DEMO_DIR` and `NACHTZAAL_OS_SOURCE`.
+For a standalone check without signing, run
+`python3 tools/build_check.py --demo-dir /path/to/demo-clips --os-source ../Nachtzaal-OS`.
 
 Upload `marquee-nachtzaal-app-1.zip` and its matching `.sig` as release assets,
 not GitHub's auto-generated source ZIP. The tag must match `app/version.py`.
