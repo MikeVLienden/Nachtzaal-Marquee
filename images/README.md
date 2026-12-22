@@ -1,7 +1,7 @@
 # Nachtzaal USB images
 
 No flash images are published yet. When available, get the image and SHA-256
-checksum from [GitHub Releases](https://github.com/mikerwrs/Nachtzaal-Marquee/releases).
+checksum from [GitHub Releases](https://github.com/MikeVLienden/Nachtzaal-Marquee/releases).
 Installable images are release attachments, not files committed here.
 The small signed Marquee update ZIP is **not** a USB image.
 
@@ -19,4 +19,4 @@ The small signed Marquee update ZIP is **not** a USB image.
 
 Diagnostic logs are written separately to **Backup/logs/**.
 
-Image build instructions are in [Nachtzaal-OS](https://github.com/mikerwrs/Nachtzaal-OS).
+Image build instructions are in [Nachtzaal-OS](https://github.com/MikeVLienden/Nachtzaal-OS).
