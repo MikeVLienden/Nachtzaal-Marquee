@@ -36,6 +36,22 @@ def load_session(p):
         if data.get('server'): base_url(data['server'])
         return data
     except FileNotFoundError: return {}
+def account_session(data, provider):
+    """Validate persisted account fields before they reach clients or caches."""
+    required = {'jellyfin': ('server','uid','token'), 'plex': ('server','token')}.get(provider)
+    if required is None: raise ValueError("Onbekend sessietype.")
+    if not isinstance(data,dict): raise ValueError("Ongeldige sessie.")
+    if not data:return data
+    if any(not isinstance(data.get(key),str) or not data[key] or len(data[key])>8192
+           for key in required):
+        raise ValueError("Ongeldige sessie.")
+    base_url(data['server'])
+    for key in ('device','name'):
+        if key in data and (not isinstance(data[key],str) or len(data[key])>1024):
+            raise ValueError("Ongeldige sessie.")
+    if any(c in data['token'] for c in ('\x00','\r','\n','"')):
+        raise ValueError("Ongeldige sessie.")
+    return data
 class RejectRedirect(rq.HTTPRedirectHandler):
     def redirect_request(self,req,fp,code,msg,headers,newurl): return None
 class Client:

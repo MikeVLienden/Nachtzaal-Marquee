@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from .core import base_url, load_session, save_session
+from .core import account_session, load_session, save_session
 from .i18n import UserMessage
 
 PROFILE = ("preferences.json", "plex.json", "session.json", "hdmi-audio.json")
@@ -68,8 +68,8 @@ def decode(blob, password):
         for key, value in values.items():
             if value is not None and not isinstance(value, dict):
                 raise ValueError
-            if key in ("plex.json", "session.json") and value and value.get("server"):
-                base_url(value["server"])
+            if key in ("plex.json", "session.json") and value:
+                account_session(value, "plex" if key == "plex.json" else "jellyfin")
         return values
     except (ValueError, TypeError, RecursionError, AttributeError, subprocess.SubprocessError, UserMessage):
         raise UserMessage(BAD) from None

@@ -2,6 +2,7 @@
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from PySide6.QtCore import QEvent, Qt, QUrl
@@ -30,7 +31,8 @@ backend=Backend()
 if "--restart" not in sys.argv:
     backend.setInterfaceLanguage("nl")
 # Exercise the dual-provider menu without connecting to any real media server.
-backend.catalogs.update(plex=None, jellyfin=None)
+empty_catalogue=SimpleNamespace(snap={},refresh=lambda:None)
+backend.catalogs.update(plex=empty_catalogue, jellyfin=empty_catalogue)
 engine=QQmlApplicationEngine()
 engine.setUiLanguage(backend.interfaceLanguage)
 backend.changed.connect(lambda: engine.setUiLanguage(backend.interfaceLanguage) if engine.uiLanguage()!=backend.interfaceLanguage else None)
@@ -89,7 +91,7 @@ else:
     backend.catalogs.pop('jellyfin')
     backend.changed.emit()
     assert view.property('settingSections').toVariant()[0]['hint'] == 'Link or manage your Plex and Jellyfin libraries.'
-    backend.catalogs['jellyfin']=None
+    backend.catalogs['jellyfin']=empty_catalogue
     backend.changed.emit()
     open_menu()
     assert menu.property('heading')=='Playback Source Preference'

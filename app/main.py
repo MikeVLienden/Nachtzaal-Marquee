@@ -3,7 +3,7 @@ from pathlib import Path
 from PySide6.QtCore import QCoreApplication,QObject,Signal,Slot,QUrl,QTimer,QProcess,Qt,Property,QEvent
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
-from .core import Client,Relay,config_path,save_session,load_session,rows,quoteid,TICKS
+from .core import Client,Relay,account_session,config_path,save_session,load_session,rows,quoteid,TICKS
 from .subtitle_choice import plex_text_sidecar, selection as subtitle_selection
 from .person_credits import library_credits, public_profile
 from .launch import resolve,focus_command
@@ -48,7 +48,7 @@ class Backend(QObject):
     done=Signal(object)
     def __init__(self,allow_display=False):
         super().__init__();self.done.connect(lambda f:f(),Qt.QueuedConnection);self.cfg=config_path();self.note='';self.maintenanceBusy=False;self.releaseChoices=[]
-        try:self.session=load_session(self.cfg)
+        try:self.session=account_session(load_session(self.cfg),'jellyfin')
         except (ValueError,OSError):self.session={};self.note='De sessie kon niet veilig worden geopend. Log opnieuw in.'
         self.libraryModels={section:CatalogueRows(self.decorate,self) for section in ('films','series')}
         self.imagePower=FilmOSPower(self);self.imagePower.message.connect(lambda source:self.powerMessage.emit(self.message(source)))
@@ -97,7 +97,7 @@ class Backend(QObject):
         if self.session.get('token') and self.session.get('uid') and self.session.get('server'):
             self.connect_client(Client(self.session['server'],self.session['uid'],self.session['token'],self.device))
         try:
-            session=load_session(self.cfg.parent/'plex.json')
+            session=account_session(load_session(self.cfg.parent/'plex.json'),'plex')
             if session.get('token'):
                 self.connect_plex(Plex(session.get('server') or '','plex',session['token'],self.device))
                 self.plexSession=session

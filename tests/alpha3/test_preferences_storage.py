@@ -79,6 +79,16 @@ class PreferencesStorageTest(unittest.TestCase):
         backend.changePreference("resume")
         self.assertEqual(self.prefs.read_text(), "{broken")
 
+    def test_invalid_account_field_types_do_not_crash_startup(self):
+        save_session(self.cfg, {"server":"https://jellyfin.invalid", "uid":[], "token":["bad"]})
+        save_session(self.plex, {"server":"https://plex.invalid", "token":{"bad":True}})
+        backend = self.backend()
+        self.assertFalse(backend.connected)
+        self.assertEqual(backend.session, {})
+        self.assertEqual(backend.plexSession, {})
+        self.assertIn("session", backend.startupNote.lower())
+        self.assertIn("plex", backend.startupNote.lower())
+
     def test_missing_preferences_are_created_securely(self):
         backend = self.backend()
         backend.changePreference("resume")
