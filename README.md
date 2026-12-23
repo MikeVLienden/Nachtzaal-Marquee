@@ -22,6 +22,17 @@ for the release to appear in the Marquee updater.
 
 See [Marquee releases](https://github.com/MikeVLienden/Nachtzaal-Marquee/releases) for signed app updates. No USB flash images have been published yet.
 
+### Beta 9 compatibility
+
+The signed app-only update includes the interface, catalogue and backup changes.
+Wi-Fi, static IPv4/IPv6 and DNS configuration, date/time settings, and automatic
+Hades subtitle preferences require the matching Beta 9 Nachtzaal OS image. The
+app hides these settings on older images and retains manual subtitle selection.
+The Hades palette and boot splash are also part of the full image, not the app
+update. Configuration exports are now passwordless by default and may contain
+account tokens, API keys and network-share credentials; keep backups private.
+Older encrypted configuration backups can still be restored with their password.
+
 ### Optional real demo tests
 
 Run `python3 run-tests.py --demo-dir /path/to/demo-clips` to check all nineteen

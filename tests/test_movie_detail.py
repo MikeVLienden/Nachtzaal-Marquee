@@ -66,8 +66,7 @@ with tempfile.TemporaryDirectory() as work:
     )
     from PySide6.QtCore import QEvent, QPointF, QUrl, Qt, Slot
     from PySide6.QtGui import QGuiApplication, QImage, QColor
-    from PySide6.QtQuick import QQuickItem
-    from PySide6.QtQml import QQmlApplicationEngine
+    from PySide6.QtQml import QQmlApplicationEngine, QQmlProperty
     from PySide6.QtTest import QTest
     from app.main import Backend
 
@@ -128,16 +127,49 @@ with tempfile.TemporaryDirectory() as work:
     tick(500)
 
     def named(name):
-        return w.findChild(QQuickItem, name)
+        def walk(item):
+            if item.objectName() == name:
+                return item
+            for child in item.childItems():
+                found = walk(child)
+                if found is not None:
+                    return found
+            return None
+
+        return walk(w.contentItem())
 
     assert named('detailPoster').isVisible() and named('detailTitle').property('text') == 'Testfilm'
     assert named('detailDirector').property('text') == 'Regie: Testregisseur'
     for name in ('detailCast', 'detailStreams', 'detailRatings', 'detailReviews'):
         assert named(name).isVisible(), name
     assert not named('detailWatchedBadge').isVisible()
+    play_button = named('detailPlayButton')
+    poster_item = named('detailPoster')
+    poster_focus = named('detailPosterFocus')
+    background = play_button.property('background')
+    assert play_button.property('selected') and QQmlProperty(background, 'border.width').read() == 3
+    assert QQmlProperty(background, 'border.color').read() == QColor('#ffffff')
+    assert not poster_item.property('selected')
+    # The poster is a separate D-pad target, one step left of Play.
+    QTest.keyClick(w, Qt.Key_Left)
+    tick()
+    assert w.property('pos') == named('filmDetail').property('posterAction')
+    assert poster_item.property('selected') and not play_button.property('selected')
+    assert QQmlProperty(poster_focus, 'border.color').read() == QColor('#ffffff')
+    assert QQmlProperty(poster_focus, 'border.width').read() == 3
+    QTest.keyClick(w, Qt.Key_Left)
+    tick()
+    assert w.property('zone') == 'header'
+    QTest.keyClick(w, Qt.Key_Right)
+    tick()
+    assert w.property('zone') == 'content' and poster_item.property('selected')
+    QTest.keyClick(w, Qt.Key_Right)
+    tick()
+    assert w.property('pos') == 0 and play_button.property('selected') and not poster_item.property('selected')
     QTest.keyClick(w, Qt.Key_Right)
     tick()
     assert w.property('pos') == 3
+    assert not play_button.property('selected') and QQmlProperty(background, 'border.width').read() == 0
     QTest.keyClick(w, Qt.Key_Return)
     tick()
     assert b.toggled == ('p_12', True) and named('detailWatchedBadge').isVisible()
@@ -161,10 +193,66 @@ with tempfile.TemporaryDirectory() as work:
     QTest.keyClick(w, Qt.Key_Up)
     tick()
     assert w.property('pos') == 0
-    w.execute()
+    assert play_button.property('selected') and QQmlProperty(background, 'border.width').read() == 3
+
+    # Activate the visible Play action through the real keyboard/remote route,
+    # then confirm that the same button remains clickable by pointer.
+    def assert_play_request(from_zero=False):
+        tick()
+        assert b.opened == ('p_12', ['j_1'], '31', False), b.opened
+        assert w.property('pendingStart') == from_zero
+        b.opened = None
+        b.failed.emit('play', 'Preview: playback is disabled')
+        tick()
+        assert not w.property('playerLoading') and not w.property('playback')
+
+    for key in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Select):
+        QTest.keyClick(w, key)
+        assert_play_request()
+    QTest.keyClick(w, Qt.Key_Right)
     tick()
-    assert b.opened == ('p_12', ['j_1'], '31', False), b.opened
-    w.setProperty('playerLoading', False)
+    assert w.property('pos') == 3
+    point = play_button.mapToScene(QPointF(play_button.width() / 2, play_button.height() / 2))
+    QTest.mouseClick(w, Qt.LeftButton, Qt.NoModifier, point.toPoint())
+    assert_play_request()
+    assert w.property('pos') == 0 and play_button.property('selected')
+    # Both independent targets activate the same resume/Play action. Test the
+    # poster's overlay and outer artwork using real pointer coordinates on a
+    # 4K-scaled canvas, then move focus back to the row and through all actions.
+    w.setProperty('detail', dict(row, progress=0.25))
+    w.resize(3840, 2160)
+    tick(500)
+    assert play_button.property('text') == 'Verder kijken'
+    assert named('filmDetail').property('playLabel') == 'Verder kijken'
+    QTest.keyClick(w, Qt.Key_Left)
+    tick()
+    assert poster_item.property('selected') and not play_button.property('selected')
+    QTest.keyClick(w, Qt.Key_Return)
+    assert_play_request()
+    assert poster_item.property('selected')
+    QTest.keyClick(w, Qt.Key_Right)
+    tick()
+    assert play_button.property('selected') and not poster_item.property('selected')
+    for x, y in ((0.5, 0.5), (0.18, 0.22)):
+        point = poster_item.mapToScene(QPointF(poster_item.width() * x, poster_item.height() * y))
+        QTest.mouseClick(w, Qt.LeftButton, Qt.NoModifier, point.toPoint())
+        assert_play_request()
+        assert poster_item.property('selected') and not play_button.property('selected')
+    point = play_button.mapToScene(QPointF(play_button.width() / 2, play_button.height() / 2))
+    QTest.mouseClick(w, Qt.LeftButton, Qt.NoModifier, point.toPoint())
+    assert_play_request()
+    assert play_button.property('selected') and not poster_item.property('selected')
+    for position in (3, 1, 2):
+        QTest.keyClick(w, Qt.Key_Right)
+        tick()
+        assert w.property('pos') == position
+        if position == 1:
+            QTest.keyClick(w, Qt.Key_Return)
+            assert_play_request(from_zero=True)
+    for position in (1, 3, 0, named('filmDetail').property('posterAction')):
+        QTest.keyClick(w, Qt.Key_Left)
+        tick()
+        assert w.property('pos') == position
     w.setProperty('detail', dict(row, id='p_13'))
     tick(500)
     for name in ('detailCast', 'detailStreams', 'detailRatings', 'detailReviews'):

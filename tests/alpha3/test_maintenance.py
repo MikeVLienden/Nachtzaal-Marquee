@@ -1,6 +1,8 @@
 """Round-trip backup and authenticated updates without real credentials or network."""
 
 import os
+import hashlib
+import json
 import subprocess
 import tempfile
 import zipfile
@@ -33,12 +35,35 @@ def main():
             short_file = root / 'short.nzb'
             profile_backup.export(profile, short_password, output=short_file)
             assert profile_backup.read(short_password, source=short_file) == values
+        plain_file = root / 'plain.nzb'
+        profile_backup.export(profile, output=plain_file)
+        assert b'fake-secret-only' in plain_file.read_bytes()
+        assert profile_backup.read(source=plain_file) == values
+        # A checksum alone cannot authenticate a backup, but an entirely
+        # empty v2 snapshot should never erase a configured installation.
+        empty = dict.fromkeys(profile_backup.PROFILE)
+        payload = profile_backup.PLAIN_MAGIC + json.dumps(empty).encode()
         try:
-            profile_backup.export(profile, '', output=root / 'empty.nzb')
+            profile_backup.decode(payload + hashlib.sha256(payload).digest())
         except UserMessage as error:
-            assert error.source == 'Vul een wachtwoord in.'
+            assert error.source == profile_backup.INVALID
         else:
-            raise AssertionError('A backup without a password was accepted')
+            raise AssertionError('Empty passwordless backup accepted')
+        bad_plain = root / 'bad-plain.nzb'
+        data = plain_file.read_bytes()
+        bad_plain.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+        try:
+            profile_backup.read(source=bad_plain)
+        except UserMessage as error:
+            assert error.source == profile_backup.INVALID
+        else:
+            raise AssertionError('Corrupt passwordless backup accepted')
+        try:
+            profile_backup.read(source=artifact)
+        except profile_backup.LegacyPasswordRequired:
+            pass
+        else:
+            raise AssertionError('Encrypted backup did not require the original password')
         label = root / 'label'
         with patch.object(profile_backup, 'LABEL_FILE', label), patch.object(Path, 'is_mount', return_value=True):
             assert profile_backup.partition_name() == 'NZLOGS'  # app-only update on old OS

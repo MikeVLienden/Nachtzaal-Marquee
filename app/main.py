@@ -8,7 +8,7 @@ from .subtitle_choice import plex_text_sidecar, selection as subtitle_selection
 from .person_credits import library_credits, public_profile
 from .launch import resolve, focus_command
 from .input import Pads
-from .catalog import Catalog, merge, filtered, jf_rows, top_audience, purge_caches, ranking_rating
+from .catalog import Catalog, merge, filtered, jf_rows, top_audience, purge_caches, ranking_rating, latest_titles
 from .version import APP_VERSION
 from .browsemodel import CatalogueRows
 from .plex import Plex, safe
@@ -24,11 +24,19 @@ from .remote import Receiver
 from .subtitles import Track, parse
 from .quality import resolve as resolve_quality
 from .network_files import NetworkCatalogue, FileRelay, NETWORK, PREFIX, provider_for, config_for
+from .season_details import present_season, read_season
 from .quality_preview import LatestPreview, read_preview
 from .episode_order import next_episode, season_episodes
 from .intro_segments import intro_segments
 from .sdr_video_output import PlanarOutput, prefers_planar_sdr
+from .smb_transport import list_shares, share_config, smb_config, BAD as BAD_SMB_ADDRESS
 from .diagnostics import failure_category, log_failure
+
+
+def discover_smb_servers(cancelled):
+    from .smb_discovery import discover_smb_servers as discover
+
+    return discover(cancelled=cancelled)
 
 
 def merge_catalogues(catalogs, field, prefer):
@@ -36,6 +44,10 @@ def merge_catalogues(catalogs, field, prefer):
 
 
 class Backend(QObject):
+    smbSharesReady = Signal(int, 'QVariantList', str)
+    smbServersReady = Signal(int, 'QVariantList', str)
+    _share_active = None
+    _share_pending = None
     homeRequested = Signal()
     searchRequested = Signal(str)
     pairCode = Signal(str, str)
@@ -49,12 +61,15 @@ class Backend(QObject):
     playReady = Signal(str, str, int)
     childStarted = Signal(str)
     powerMessage = Signal(str)
+    powerAccepted = Signal()
     displayWarning = Signal(str)
     catalogueReady = Signal(str, QObject)
+    seasonDetailsReady = Signal(str, 'QVariantMap')
     previewReady = Signal(str, 'QVariantMap')
     nextEpisodeReady = Signal(int, 'QVariantMap')
     personReady = Signal(str, 'QVariantMap')
     watchStatusReady = Signal(str, 'QVariantMap', str)
+    watchHomeRefreshed = Signal()
     episodeShelfReady = Signal(int, 'QVariantList')
     introSegmentsReady = Signal(str, 'QVariantList')
     embeddedCaption = Signal(str)
@@ -75,11 +90,14 @@ class Backend(QObject):
             self.note = 'De sessie kon niet veilig worden geopend. Log opnieuw in.'
         self.libraryModels = {section: CatalogueRows(self.decorate, self) for section in ('films', 'series')}
         self.imagePower = FilmOSPower(self)
+        self.imagePower.accepted.connect(self.powerAccepted)
         self.imagePower.message.connect(lambda source: self.powerMessage.emit(self.message(source)))
         self.plexDiagnostic = 'idle'
         self.plexPairActive = False
         self.failed.connect(self._record_diagnostic)
         self.displayIdle = DisplayIdle()
+        self.seasonRequests = LatestPreview()
+        self.seasonRequest = None
         self.previews = LatestPreview()
         self.cadence = PlayerCadence(self, allow_display, self._unstable_hdmi)
         self.sourceCadence = ('', 0)
@@ -182,7 +200,11 @@ class Backend(QObject):
         profile = self.cfg.parent
         choices = {row['tag'] for row in self.releaseChoices}
 
-        def finish(result=None, error=''):
+        def finish(result=None, error='', legacy=False):
+            if legacy:
+                self.maintenanceBusy = False
+                self.maintenanceDone.emit(action, [{'legacyPasswordRequired': True}], '')
+                return
             if not error and action == 'restore':
                 try:
                     profile_backup.restore(profile, result)
@@ -204,7 +226,7 @@ class Backend(QObject):
             try:
                 result = None
                 if action == 'backup':
-                    profile_backup.export(profile, argument)
+                    profile_backup.export(profile)
                 elif action == 'restore':
                     result = profile_backup.read(argument)
                 elif not repo:
@@ -216,6 +238,8 @@ class Backend(QObject):
                 else:
                     releases.stage(repo, argument)
                 self.done.emit(lambda: finish(result))
+            except profile_backup.LegacyPasswordRequired:
+                self.done.emit(lambda: finish(legacy=True))
             except UserMessage as exc:
                 source, values = exc.source, exc.values
                 self.done.emit(lambda: finish(error=self.message(source, *values)))
@@ -583,6 +607,112 @@ class Backend(QObject):
         self.changed.emit()
         beta_log.emit('account.state', provider=provider, state='linked')
 
+    @Slot()
+    def cancelSmbShares(self):
+        self._share_pending = None
+        if self._share_active is not None:
+            self._share_active.set()
+
+    @Slot(str, result=str)
+    def smbServerIdentity(self, address):
+        # The same pure parser used by enumeration; no credentials or I/O.
+        try:
+            return share_config(address, '', '', 'auto')['url'][6:-1]
+        except (UserMessage, ValueError, UnicodeError):
+            return ''
+
+    @Slot(str, result=str)
+    def smbShareIdentity(self, address):
+        # Discovery returns exactly a canonical authority/single-share path.
+        # Reject schemes, userinfo, traversal, extra paths and malformed escapes.
+        if len(address) > 4096 or address.count('/') != 1:
+            return ''
+        try:
+            canonical = smb_config('smb://' + address, '', '', 'auto')['url']
+            if canonical != 'smb://' + address:
+                return ''
+            return self.smbServerIdentity(address)
+        except (UserMessage, ValueError, UnicodeError):
+            return ''
+
+    @Slot(int, str, str, str, str)
+    def smbShares(self, ticket, address, user, password, protocol):
+        self._startSmbRequest('shares', ticket, (address, user, password, protocol))
+
+    @Slot(int)
+    def discoverSmbServers(self, ticket):
+        self._startSmbRequest('servers', ticket, ())
+
+    def _startSmbRequest(self, operation, ticket, args):
+        # Only the Qt thread changes the active generation and latest pending request.
+        self.cancelSmbShares()
+        epoch, pair = self.epoch, self.pair_id
+        if self._share_active is not None:
+            self._share_pending = (operation, ticket, args, epoch, pair)
+            return
+        self._share_active = cancelled = threading.Event()
+
+        def publish(kind, request_ticket, rows, source):
+            signal = self.smbSharesReady if kind == 'shares' else self.smbServersReady
+            signal.emit(request_ticket, rows, self.message(source) if source else '')
+
+        def finish(rows, source):
+            if self._share_active is not cancelled:
+                return
+            self._share_active = None
+            pending, self._share_pending = self._share_pending, None
+            interrupted = 'Er ging iets mis in Marquee. Probeer opnieuw.'
+            if pending:
+                kind, request_ticket, request_args, request_epoch, request_pair = pending
+                if request_pair == self.pair_id:
+                    if request_epoch == self.epoch:
+                        self._startSmbRequest(kind, request_ticket, request_args)
+                    else:
+                        # Unrelated account changes need not leave the SMB
+                        # form. Close the latest request without stale data.
+                        publish(kind, request_ticket, [], interrupted)
+            elif not cancelled.is_set() and pair == self.pair_id:
+                if epoch == self.epoch:
+                    publish(operation, ticket, rows, source)
+                else:
+                    publish(operation, ticket, [], interrupted)
+
+        def work():
+            rows, source = [], ''
+            try:
+                if operation == 'shares':
+                    rows = list_shares(*args, cancelled)
+                else:
+                    rows = discover_smb_servers(cancelled.is_set)
+            except UserMessage as exc:
+                if operation == 'shares':
+                    source = (
+                        exc.source
+                        if exc.source in ('Kies SMB2, SMB3 of Automatisch.', 'Ongeldige SMB-inloggegevens.')
+                        else BAD_SMB_ADDRESS
+                    )
+                else:
+                    source = 'Er ging iets mis in Marquee. Probeer opnieuw.'
+            except PermissionError:
+                source = 'Geen toegang voor deze gebruiker.'
+            except TimeoutError:
+                source = 'De server reageert te langzaam. Probeer opnieuw.'
+            except Exception:
+                source = (
+                    'De server is niet bereikbaar. Controleer het adres en de verbinding.'
+                    if operation == 'shares'
+                    else 'Er ging iets mis in Marquee. Probeer opnieuw.'
+                )
+            try:
+                self.done.emit(lambda: finish(rows, source))
+            except RuntimeError:
+                pass  # Qt object already destroyed.
+
+        try:
+            threading.Thread(target=work, daemon=True).start()
+        except RuntimeError:
+            finish([], 'Er ging iets mis in Marquee. Probeer opnieuw.')
+
     @Slot(str, str, str, str, str)
     def networkLogin(self, provider, url, user, password, protocol):
         if provider not in NETWORK:
@@ -704,6 +834,31 @@ class Backend(QObject):
         return self.prefs['subtitle'] if self.prefs.get('subtitle') in ('english', 'off', 'manual') else 'english'
 
     @Property(bool, notify=changed)
+    def hadesSubtitlesEnabled(self):
+        return self.prefs.get('hadesSubtitlesEnabled') is True
+
+    @Property(str, notify=changed)
+    def hadesSubtitleLanguage(self):
+        value = self.prefs.get('hadesSubtitleLanguage')
+        return value if value in ('english', 'english_sdh', 'dutch') else 'english'
+
+    @Property(str, notify=changed)
+    def hadesSubtitlePolicy(self):
+        enabled = self.prefs.get('hadesSubtitlesEnabled')
+        if type(enabled) is not bool:
+            return 'manual'
+        return self.hadesSubtitleLanguage if enabled else 'off'
+
+    @Slot(bool)
+    def setHadesSubtitlesEnabled(self, enabled):
+        self.setPref('hadesSubtitlesEnabled', bool(enabled))
+
+    @Slot(str)
+    def setHadesSubtitleLanguage(self, language):
+        if language in ('english', 'english_sdh', 'dutch'):
+            self.setPref('hadesSubtitleLanguage', language)
+
+    @Property(bool, notify=changed)
     def resumeTitles(self):
         return self.prefs.get('resume', True) is not False
 
@@ -770,6 +925,7 @@ class Backend(QObject):
 
     @Slot()
     def cancelPair(self):
+        self.cancelSmbShares()
         self.pair_id += 1
         self.servers = []
 
@@ -1116,6 +1272,10 @@ class Backend(QObject):
             else:
                 r['poster'] = relay.url('poster', r['imgId'], r.get('posterVersion', ''))
                 r['backdrop'] = relay.url('backdrop', r['backdropId'], r.get('backdropVersion', ''))
+            if r.get('type') == 'Episode':
+                r['episodeThumb'] = r['poster']
+                if r['src'] == 'jellyfin' and r.get('imgId') == r['id'][2:] and r.get('posterVersion'):
+                    r['episodeThumb'] = relay.url('episode', r['imgId'], r['posterVersion'])
             if resume and r.get('type') == 'Episode':
                 if r['src'] == 'plex':
                     r['seriesPoster'] = relay.asset(r.get('seriesPosterPath'))
@@ -1147,11 +1307,15 @@ class Backend(QObject):
         recent = self.all_('resume')
         rows = [
             ('resume', 'Verder kijken', recent[:30]),
-            ('films', 'Nieuw in films', filtered(lib, 'films', sort=1)[:24]),
-            ('series', 'Nieuw in series', filtered(lib, 'series', sort=1)[:24]),
+            ('films', 'Nieuw in films', latest_titles(lib, 'Movie')),
+            ('series', 'Nieuw in series', latest_titles(lib, 'Series')),
             ('top', 'Best beoordeeld', top_audience(lib)),
         ]
         return [dict(key=k, title=t, items=self.decorate(v, resume=k == 'resume')) for k, t, v in rows if v]
+
+    @Slot()
+    def homeSnapshot(self):
+        self.homeLoaded.emit(self.homes())
 
     @Slot()
     def home(self):
@@ -1163,7 +1327,7 @@ class Backend(QObject):
         epoch = self.epoch
         cats = tuple(self.catalogs.items())
         initial = self.homes()
-        if initial:
+        if initial or any(cat.snap for _, cat in cats):
             self.homeLoaded.emit(initial)
         if self.epoch != epoch or self.req != n:
             return
@@ -1316,6 +1480,35 @@ class Backend(QObject):
             lambda _, data: self.done.emit(lambda: show(data)),
         )
 
+    @Slot(str, str)
+    def loadSeasonDetails(self, ticket, id):
+        request = self.seasonRequest = object()
+        if not ticket:
+            self.seasonRequests.cancel()
+            return
+        epoch = self.epoch
+        src = provider_for(id)
+        catalog = self.catalogs.get(src)
+        relay = self.relays.get(src)
+
+        def valid():
+            return (
+                self.seasonRequest is request
+                and self.epoch == epoch
+                and self.catalogs.get(src) is catalog
+                and self.relays.get(src) is relay
+            )
+
+        def show(data):
+            if valid():
+                self.seasonDetailsReady.emit(ticket, present_season(src, relay, data))
+
+        self.seasonRequests.request(
+            request,
+            lambda current: read_season(src, catalog, relay is not None, id[2:], lambda: current() and valid()),
+            lambda _, data: self.done.emit(lambda: show(data)),
+        )
+
     @Slot(str, str, str, str)
     def loadPerson(self, ticket, actor_id, name, raw_photo):
         catalog = self.catalogs.get('plex')
@@ -1361,24 +1554,32 @@ class Backend(QObject):
 
         def job():
             try:
-                return cat.c.set_watched(id[2:], watched), ''
+                data = cat.c.set_watched(id[2:], watched)
+                cat.apply_watch_status(id, data)
+                return data, ''
             except (OSError, ValueError, TypeError, KeyError):
                 return {}, 'Plex kon de bekekenstatus niet bevestigen.'
 
         def ok(result):
             data, error = result
             if data:
-                with cat.lock:
-                    snap = dict(cat.snap)
-                    for key in ('library', 'resume'):
-                        snap[key] = [
-                            dict(r, **data) if r.get('id') == id else r
-                            for r in snap.get(key, [])
-                            if not (key == 'resume' and r.get('id') == id and not data.get('progress'))
-                        ]
-                    cat.snap = snap
                 self.previews.cancel()
             self.watchStatusReady.emit(id, data, self.message(error))
+            if data:
+
+                def refresh_resume():
+                    try:
+                        return cat.refresh_watch_resume()
+                    except (OSError, ValueError, TypeError, KeyError) as error:
+                        log_failure('watch-resume', error, provider='plex')
+                        return False
+
+                self.async_(
+                    'watchResume',
+                    refresh_resume,
+                    lambda changed: self.watchHomeRefreshed.emit() if changed else None,
+                    lambda: self.epoch == epoch and self.catalogs.get('plex') is cat,
+                )
 
         self.async_('watch', job, ok, lambda: self.epoch == epoch and self.catalogs.get('plex') is cat)
 
@@ -1773,6 +1974,9 @@ class Backend(QObject):
         self.launch(app)
 
     def close(self):
+        self.cancelSmbShares()
+        self.seasonRequest = None
+        self.seasonRequests.cancel()
         beta_log.emit('app.stop')
         self._releaseNetworkPlayback()
         self.sdrOutput.route(False, None, None)
@@ -1787,6 +1991,32 @@ class Backend(QObject):
             if kind in NETWORK and cat:
                 cat.discard(remove_cache=False)
         self.reports.put(None)
+
+
+def native_settings_available(marker=Path('/etc/nachtzaal/native-ui-v1')):
+    """New OS settings require the native services, not merely an updated app."""
+    return marker.is_file()
+
+
+def install_native_settings(context, app):
+    """Expose native OS UI services, retaining QObject references at the caller."""
+    native_settings = native_settings_available()
+    context.setContextProperty('nativeHadesSubtitleAvailable', native_settings)
+    wifi = network_config = date_time = None
+    if native_settings:
+        from .wifi import Wifi
+        from .network_config import NetworkConfiguration
+        from .date_time import DateTime
+
+        wifi = Wifi()
+        app.aboutToQuit.connect(wifi.cancel)
+        network_config = NetworkConfiguration()
+        app.aboutToQuit.connect(network_config.cancel)
+        date_time = DateTime()
+    context.setContextProperty('wifiBackend', wifi)
+    context.setContextProperty('networkConfigBackend', network_config)
+    context.setContextProperty('dateTimeBackend', date_time)
+    return wifi, network_config, date_time
 
 
 def main(existing_app=None, boot_ready=None):
@@ -1819,6 +2049,7 @@ def main(existing_app=None, boot_ready=None):
     b.pads = None if args.no_gamepad else Pads(b)
     e = QQmlApplicationEngine()
     e.rootContext().setContextProperty('hub', b)
+    _settings_backends = install_native_settings(e.rootContext(), app)
     e.rootContext().setContextProperty('windowed', args.windowed)
     e.setUiLanguage(b.interfaceLanguage)
 

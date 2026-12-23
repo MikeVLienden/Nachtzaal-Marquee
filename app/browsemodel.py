@@ -34,6 +34,14 @@ class CatalogueRows(QAbstractListModel):
     def data(self, index, role):
         return self.get(index.row()) if role == self.Role and index.isValid() else None
 
+    @Slot(str, result=int)
+    def indexOfId(self, ident):
+        # Selection restoration must not decorate the complete catalogue.
+        for index, row in enumerate(self._rows):
+            if row.get('id') == ident or ident in (row.get('copies') or []):
+                return index
+        return -1
+
     @Slot(int, result='QVariantMap')
     def get(self, index):
         if not 0 <= index < len(self._rows):

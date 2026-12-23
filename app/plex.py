@@ -1,8 +1,13 @@
 """Browse only the user's configured Plex Media Server, not Plex Discover."""
 
 import json, re, time, uuid, urllib.parse as ur
-from .core import Client, quoteid, rows, TICKS, base_url
+from .core import aggregate_count, Client, quoteid, rows, TICKS, base_url
 from .version import APP_NAME, APP_VERSION
+
+
+def plex_complete(item):
+    total = aggregate_count(item.get('leafCount'))
+    return bool(total) and aggregate_count(item.get('viewedLeafCount')) == total
 
 
 def plex_ratings(item):
@@ -148,11 +153,13 @@ class Plex(Client):
             if result.status not in (200, 204):
                 raise OSError('Plex did not accept the watch status')
         item = self.detail_native(key, timeout=6)
-        if str(item.get('ratingKey')) != key or bool(int(item.get('viewCount') or 0)) != watched:
+        if str(item.get('ratingKey')) != key:
             raise OSError('Plex did not confirm the requested watch status')
         converted = self.convert([item])
         if not converted:
             raise OSError('Plex did not return the selected item')
+        if converted[0]['played'] != watched:
+            raise OSError('Plex did not confirm the requested watch status')
         return {k: converted[0][k] for k in ('played', 'progress', 'ticks')}
 
     def convert(self, items):
@@ -177,7 +184,7 @@ class Plex(Client):
                 'Overview': i.get('summary'),
                 'RunTimeTicks': int(i.get('duration', 0)) * 10000,
                 'UserData': {
-                    'Played': bool(i.get('viewCount')),
+                    'Played': plex_complete(i) if t in ('Series', 'Season') else bool(i.get('viewCount')),
                     'PlaybackPositionTicks': int(i.get('viewOffset', 0)) * 10000,
                 },
                 'SeriesName': i.get('grandparentTitle'),

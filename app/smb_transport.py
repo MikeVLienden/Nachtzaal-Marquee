@@ -6,9 +6,11 @@ a URI, process argument, HTTP relay, or exception text.
 
 import ctypes as C
 import errno
+import ipaddress
 import os
 import re
 import threading
+import time
 import urllib.parse as ur
 from contextlib import contextmanager
 
@@ -41,6 +43,25 @@ def component(name):
     return name
 
 
+def _server(authority, *, strict=False):
+    if authority.startswith('[') and authority.endswith(']') and '%' not in authority:
+        return '[' + str(ipaddress.IPv6Address(authority[1:-1])) + ']'
+    if not strict:
+        # Keep the existing safe grammar for previously linked SMB shares.
+        # Enumeration of a newly entered host uses stricter DNS/IP validation.
+        if not re.fullmatch(r'[A-Za-z0-9._-]{1,253}', authority):
+            raise ValueError
+        return authority.lower()
+    if re.fullmatch(r'[0-9.]+', authority):
+        return str(ipaddress.IPv4Address(authority))
+    if len(authority) > 253 or not all(
+        re.fullmatch(r'[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?', label)
+        for label in authority.removesuffix('.').split('.')
+    ):
+        raise ValueError
+    return authority.lower()
+
+
 def smb_config(url, user='', password='', protocol='auto'):
     if not isinstance(url, str) or not isinstance(user, str) or not isinstance(password, str):
         raise UserMessage(BAD)
@@ -49,10 +70,8 @@ def smb_config(url, user='', password='', protocol='auto'):
         url = 'smb:' + url
     try:
         split = ur.urlsplit(url)
-        host = split.hostname
-        if not host or split.scheme != 'smb' or split.username is not None or split.password is not None:
-            raise ValueError
-        if split.port is not None or split.fragment or split.query or not re.fullmatch(r'[A-Za-z0-9._-]{1,253}', host):
+        host = _server(split.netloc)
+        if split.scheme != 'smb' or split.fragment or split.query:
             raise ValueError
         parts = tuple(component(ur.unquote(part, errors='strict')) for part in split.path.strip('/').split('/'))
         if not parts:
@@ -104,7 +123,7 @@ def _bind(lib, name, result, *args):
 
 
 class _Context:
-    def __init__(self, config):
+    def __init__(self, config, timeout_ms=5000):
         self.lib = C.CDLL('libsmbclient.so.0', use_errno=True)
         self.url = ur.urlsplit(config['url'])
         self.share = ur.unquote(self.url.path.strip('/').split('/')[0])
@@ -118,7 +137,7 @@ class _Context:
                 self.ctx = _check(_bind(self.lib, 'smbc_new_context', P)(), pointer=True)
                 _bind(self.lib, 'smbc_setFunctionAuthDataWithContext', None, P, AUTH)(self.ctx, self.auth)
                 _bind(self.lib, 'smbc_setDebug', None, P, I)(self.ctx, 0)
-                _bind(self.lib, 'smbc_setTimeout', None, P, I)(self.ctx, 5000)
+                self.set_timeout(timeout_ms)
                 for opt in ('UseKerberos', 'FallbackAfterKerberos', 'UseCCache', 'UrlEncodeReaddirEntries'):
                     _bind(self.lib, 'smbc_setOption' + opt, None, P, I)(self.ctx, 0)
                 _bind(self.lib, 'smbc_setOptionNoAutoAnonymousLogin', None, P, I)(self.ctx, bool(username))
@@ -143,6 +162,10 @@ class _Context:
             self.close()
             raise
 
+    def set_timeout(self, ms):
+        # Caller holds the common native-call lock.
+        _bind(self.lib, 'smbc_setTimeout', None, P, I)(self.ctx, ms)
+
     def _function(self, name, result, *args):
         address = _bind(self.lib, 'smbc_getFunction' + name, P, P)(self.ctx)
         if not address:
@@ -155,8 +178,12 @@ class _Context:
         # when available.
         allowed = (
             bool(server)
-            and server.lower() == self.url.hostname.encode().lower()
-            and (not share or share.lower() == self.share.encode().lower())
+            and server.lower() in (self.url.hostname.encode(), self.url.netloc.encode())
+            and (
+                not share
+                or share.lower() == self.share.encode().lower()
+                or (not self.share and share.lower() == b'ipc$')
+            )
         )
         for address, capacity, value in (
             (domain, dlen, self.domain),
@@ -277,3 +304,106 @@ class SmbTransport:
     def close(self):
         # Contexts are request-scoped and always closed by their owners.
         pass
+
+
+def share_config(address, user, password, protocol):
+    """Validate the entire form input, then discard any existing share path."""
+    if not isinstance(address, str) or len(address) > 4096 or any(ord(c) < 32 or c in '\\?#\x7f' for c in address):
+        raise UserMessage(BAD)
+    value = re.sub(r'^(?:smb:)?//', '', address.strip(), flags=re.I)
+    host, _, path = value.partition('/')
+    if host.count(':') > 1 and not host.startswith('['):
+        host = '[' + host + ']'
+    try:
+        host = _server(host, strict=True)
+    except ValueError:
+        raise UserMessage(BAD) from None
+    config = smb_config('smb://' + host + '/' + (path or 'share'), user, password, protocol)
+    config['url'] = 'smb://' + ur.urlsplit(config['url']).netloc + '/'
+    return config
+
+
+def _share_remaining(deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError
+    return remaining
+
+
+def _share_timeout_ms(deadline):
+    return min(5000, max(1, int(_share_remaining(deadline) * 1000)))
+
+
+@contextmanager
+def _share_native(deadline):
+    # Keep the existing per-native-call serialization; other catalogue or
+    # playback requests can acquire the same lock between directory entries.
+    if not _LOCK.acquire(timeout=min(5, _share_remaining(deadline))):
+        raise TimeoutError
+    try:
+        _share_remaining(deadline)
+        yield
+    finally:
+        _LOCK.release()
+
+
+def list_shares(address, user, password, protocol, cancelled):
+    config = share_config(address, user, password, protocol)
+    root = config['url']
+    rows = []
+    deadline = time.monotonic() + 15
+    ctx = handle = None
+    if cancelled.is_set():
+        return []
+    try:
+        with _share_native(deadline):
+            if cancelled.is_set():
+                return []
+            ctx = _Context(config, timeout_ms=_share_timeout_ms(deadline))
+        with _share_native(deadline):
+            if cancelled.is_set():
+                return []
+            ctx.set_timeout(_share_timeout_ms(deadline))
+            handle = _check(ctx.opendir(ctx.ctx, root.encode()), pointer=True)
+        for _ in range(4096):
+            with _share_native(deadline):
+                if cancelled.is_set():
+                    return []
+                ctx.set_timeout(_share_timeout_ms(deadline))
+                C.set_errno(0)
+                ptr = ctx.readdir(ctx.ctx, handle)
+                err = C.get_errno()
+                # Late native returns are timeouts even if they return EOF.
+                _share_remaining(deadline)
+                if cancelled.is_set():
+                    return []
+                if not ptr:
+                    if err:
+                        _check(-1)
+                    break
+                entry = ptr.contents
+                if entry.kind != 3 or not 0 < entry.namelen <= 1024:  # SMBC_FILE_SHARE
+                    continue
+                # Copy the native buffer before releasing its serialization lock.
+                raw = C.string_at(C.addressof(entry) + _Dirent.name.offset, entry.namelen)
+            try:
+                name = component(raw.decode('utf-8'))
+            except (UnicodeError, UserMessage):
+                continue
+            if not name.endswith('$'):
+                rows.append({'name': name, 'address': root[6:] + ur.quote(name, safe='')})
+                if len(rows) > 1024:
+                    raise OSError(errno.EOVERFLOW, 'Too many SMB entries')
+        else:
+            raise OSError(errno.EOVERFLOW, 'Too many SMB entries')
+        return sorted(rows, key=lambda row: row['name'].casefold())
+    finally:
+        # Cleanup must complete even at timeout/cancellation. These calls use
+        # the same global serialization lock but never hold it while sorting.
+        if ctx is not None:
+            try:
+                if handle is not None:
+                    with _LOCK:
+                        ctx.closedir(ctx.ctx, handle)
+            finally:
+                ctx.close()

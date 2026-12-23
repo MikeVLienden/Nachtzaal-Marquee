@@ -52,6 +52,8 @@ _ENUMS = {
             'language',
             'playbackSource',
             'subtitle',
+            'hadesSubtitlesEnabled',
+            'hadesSubtitleLanguage',
             'seek',
             'seekStep',
             'resume',

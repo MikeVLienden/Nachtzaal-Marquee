@@ -12,14 +12,23 @@ FocusScope {
     signal erase
     signal search
     signal dismiss
+    property bool fieldMode: false
+    property bool masked: false
+    property bool uppercase: false
+    property bool extraSymbols: false
     property bool symbols: false
     property bool physicalEditing: false
     property int rowIndex: 0
     property int columnIndex: 0
     readonly property int maxQuery: 180
+    readonly property var shiftAction: ({
+            text: uppercase ? "abc" : "ABC",
+            kind: "shift",
+            label: qsTranslate("Nachtzaal", "Hoofdletters")
+        })
     readonly property var actions: [
         {
-            text: symbols ? "ABC" : "123",
+            text: symbols ? (fieldMode && !extraSymbols ? "#+=" : "ABC") : "123",
             kind: "layout",
             label: qsTranslate("Nachtzaal", "Wissel toetsenbord")
         },
@@ -34,23 +43,26 @@ FocusScope {
             label: qsTranslate("Nachtzaal", "Vorig teken wissen")
         },
         {
-            text: qsTranslate("Nachtzaal", "Zoeken"),
+            text: fieldMode ? qsTranslate("Nachtzaal", "Gereed") : qsTranslate("Nachtzaal", "Zoeken"),
             kind: "search",
-            label: qsTranslate("Nachtzaal", "Zoeken")
+            label: fieldMode ? qsTranslate("Nachtzaal", "Gereed") : qsTranslate("Nachtzaal", "Zoeken")
         }
     ]
-    readonly property var rows: (symbols ? ["1234567890", "-_'!?&.,:", "/()@+#%"] : ["qwertyuiop", "asdfghjkl", "zxcvbnm"]).map(row => Array.from(row, value => ({
-                    text: value.toUpperCase(),
-                    value: value,
+    readonly property var characterRows: symbols ? (fieldMode && extraSymbols ? ["~`$^*=|\\", "\"<>[]{};"] : ["1234567890", "-_'!?&.,:", "/()@+#%"]) : ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
+    readonly property var rows: characterRows.map(row => Array.from(row, value => ({
+                    text: fieldMode ? (uppercase && !symbols ? value.toUpperCase() : value) : value.toUpperCase(),
+                    value: uppercase && !symbols ? value.toUpperCase() : value,
                     kind: "char",
                     label: value
-                }))).concat([actions])
+                }))).concat([fieldMode && !symbols ? actions.slice(0, 1).concat([shiftAction], actions.slice(1)) : actions])
 
     function open() {
         // qmllint disable missing-property
         Qt.inputMethod.hide()
         // qmllint enable missing-property
         symbols = false
+        uppercase = false
+        extraSymbols = false
         physicalEditing = false
         rowIndex = 0
         columnIndex = 0
@@ -68,15 +80,22 @@ FocusScope {
         rowIndex = r
         columnIndex = c
         if (key.kind === "search") {
-            if (query.trim())
+            if (fieldMode || query.trim())
                 search()
         } else if (key.kind === "delete")
             erase()
         else if (key.kind === "layout") {
-            symbols = !symbols
+            if (fieldMode && symbols && !extraSymbols)
+                extraSymbols = true
+            else {
+                symbols = !symbols
+                extraSymbols = false
+            }
             rowIndex = 0
             columnIndex = 0
-        } else
+        } else if (key.kind === "shift")
+            uppercase = !uppercase
+        else
             insert(key.kind === "space" ? " " : key.value)
     }
     function moveVertical(dy) {
@@ -87,8 +106,13 @@ FocusScope {
         rowIndex = dest
     }
     function handle(key, text, modifiers, repeat) {
-        if (!visible || key === Qt.Key_Home || key === Qt.Key_HomePage)
+        if (!visible)
             return false
+        if (key === Qt.Key_Home || key === Qt.Key_HomePage) {
+            if (fieldMode && !repeat)
+                dismiss()
+            return fieldMode
+        }
         if ([Qt.Key_Escape, Qt.Key_Back, Qt.Key_Cancel].includes(key)) {
             if (!repeat)
                 dismiss()
@@ -117,7 +141,7 @@ FocusScope {
         }
         if ([Qt.Key_Return, Qt.Key_Enter, Qt.Key_Select].includes(key)) {
             if (!repeat) {
-                if ((physicalEditing || (modifiers & Qt.ControlModifier)) && query.trim())
+                if ((physicalEditing || (modifiers & Qt.ControlModifier)) && (fieldMode || query.trim()))
                     search()
                 else
                     activate(rowIndex, columnIndex)
@@ -147,7 +171,7 @@ FocusScope {
         id: panel
         objectName: "tvKeyboardPanel"
         x: board.leftInset
-        y: 146
+        y: board.fieldMode ? Math.max(0, (parent.height - height) / 2) : 146
         width: parent.width - x - 48
         height: 626
         radius: 28
@@ -160,7 +184,7 @@ FocusScope {
         Text {
             x: 45
             y: 32
-            text: qsTranslate("Nachtzaal", "ZOEKEN") + (board.scopeLabel ? "  /  " + board.scopeLabel.toUpperCase() : "")
+            text: (board.fieldMode ? qsTranslate("Nachtzaal", "INVOEREN") : qsTranslate("Nachtzaal", "ZOEKEN")) + (board.scopeLabel ? "  /  " + board.scopeLabel.toUpperCase() : "")
             font.pixelSize: 17
             font.bold: true
             font.letterSpacing: 2.5
@@ -179,7 +203,8 @@ FocusScope {
                 anchors.rightMargin: 22
                 verticalAlignment: Text.AlignVCenter
                 textFormat: Text.PlainText
-                text: board.query || board.scopeLabel || qsTranslate("Nachtzaal", "Film, serie of aflevering")
+                objectName: "tvKeyboardPreview"
+                text: board.query ? (board.masked ? "\u2022".repeat(Array.from(board.query).length) : board.query) : board.scopeLabel || qsTranslate("Nachtzaal", "Film, serie of aflevering")
                 elide: Text.ElideLeft
                 font.pixelSize: 31
                 color: board.query ? "#f7f7fa" : "#bbbfc9"
@@ -211,7 +236,7 @@ FocusScope {
                             height: keyRow.height
                             radius: 14
                             readonly property bool chosen: board.rowIndex === keyRow.rowNumber && board.columnIndex === index
-                            readonly property bool usable: modelData.kind !== "search" || !!board.query.trim()
+                            readonly property bool usable: modelData.kind !== "search" || board.fieldMode || !!board.query.trim()
                             color: chosen ? "#f4f4f7" : modelData.kind === "search" && usable ? "#472823" : "#252630"
                             Accessible.role: Accessible.Button
                             Accessible.name: modelData.label

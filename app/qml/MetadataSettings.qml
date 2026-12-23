@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Controls
 
 FocusScope {
     id: screen
@@ -19,10 +18,18 @@ FocusScope {
         providerButton.forceActiveFocus()
     }
 
+    function dismissKeyboard() {
+        if (!fieldKeyboard.visible)
+            return false
+        fieldKeyboard.finish(false, true)
+        return true
+    }
+
     function dismiss() {
         if (providers.visible) {
             providers.visible = false
         }
+        fieldKeyboard.cancel()
         apiKey.clear()
         warning.text = ""
         draftProvider = "none"
@@ -75,7 +82,7 @@ FocusScope {
             spacing: 16
             Text {
                 width: parent.width
-                text: qsTranslate("NachtzaalMetadata", "Metadata Scraper")
+                text: qsTranslate("NachtzaalMetadata", "Scraper")
                 textFormat: Text.PlainText
                 color: "white"
                 font.pixelSize: 38
@@ -94,7 +101,7 @@ FocusScope {
                 objectName: "metadataProvider"
                 width: parent.width
                 text: (screen.draftProvider === "omdb" ? "OMDb" : qsTranslate("NachtzaalMetadata", "Uit (Alleen Lokaal)")) + "  \u25be"
-                onClicked: providers.open(qsTranslate("NachtzaalMetadata", "Metadata Scraper"), [qsTranslate("NachtzaalMetadata", "Uit (Alleen Lokaal)"), "OMDb"], screen.draftProvider === "omdb" ? 1 : 0)
+                onClicked: providers.open(qsTranslate("NachtzaalMetadata", "Scraper"), [qsTranslate("NachtzaalMetadata", "Uit (Alleen Lokaal)"), "OMDb"], screen.draftProvider === "omdb" ? 1 : 0)
                 Keys.onRightPressed: clicked()
                 Keys.onPressed: event => {
                     if ([Qt.Key_Return, Qt.Key_Enter, Qt.Key_Select].includes(event.key)) {
@@ -114,23 +121,15 @@ FocusScope {
                 color: "#ddd"
                 font.pixelSize: 21
             }
-            Text {
-                width: parent.width
-                visible: screen.draftProvider === "omdb"
-                text: qsTranslate("NachtzaalMetadata", "Metadata: OMDb API door Brian Fritz (CC BY-NC 4.0, alleen niet-commercieel gebruik).")
-                textFormat: Text.PlainText
-                wrapMode: Text.WordWrap
-                color: "#afb0b8"
-                font.pixelSize: 18
-            }
-            TextField {
+            TVEditField {
                 id: apiKey
+                keyboard: fieldKeyboard
                 objectName: "metadataApiKey"
                 width: parent.width
                 height: 54
                 visible: screen.draftProvider === "omdb"
-                echoMode: TextInput.Password
-                inputMethodHints: Qt.ImhHiddenText | Qt.ImhNoPredictiveText | Qt.ImhSensitiveData
+                echoMode: TextInput.Normal
+                inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhSensitiveData
                 placeholderText: screen.backend.smbMetadataProvider === "omdb" && screen.backend.smbMetadataKeyConfigured ? qsTranslate("NachtzaalMetadata", "Sleutel Opgeslagen (leeg laten om te behouden)") : qsTranslate("NachtzaalMetadata", "OMDb API-sleutel")
                 font.pixelSize: 22
                 maximumLength: 64
@@ -184,6 +183,11 @@ FocusScope {
         }
     }
 
+    TVFieldKeyboard {
+        id: fieldKeyboard
+        anchors.fill: parent
+        z: 250
+    }
     TVChoices {
         id: providers
         objectName: "metadataProviderChoices"

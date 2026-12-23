@@ -136,6 +136,7 @@ class FilmOSPlayer(QObject):
             raise ValueError('De Film-OS-spelersocket moet een absoluut pad hebben.')
         self._path = path
         self._source = QUrl()
+        self._startup_subtitle_policy = 'manual'
         self._generation = 0
         self._pending = []
         self._buf = bytearray()
@@ -347,8 +348,16 @@ class FilmOSPlayer(QObject):
     def source(self):
         return QUrl(self._source)
 
+    @Slot(str)
+    def setStartupSubtitlePolicy(self, policy):
+        self._startup_subtitle_policy = (
+            policy if policy in ('manual', 'off', 'english', 'english_sdh', 'dutch') else 'manual'
+        )
+
     @source.setter
     def source(self, url):
+        policy = self._startup_subtitle_policy
+        self._startup_subtitle_policy = 'manual'
         url = QUrl(url)
         if url == self._source:
             return
@@ -377,7 +386,8 @@ class FilmOSPlayer(QObject):
             self._wire.disconnectFromServer()
             return
         self._deadline.start(HADES_START_MS if self.hadesPresentation else PLAYER_START_MS)
-        self._send('open', url=url.toString(QUrl.ComponentFormattingOption.FullyEncoded))
+        options = {'subtitle_policy': policy} if self.hadesPresentation and policy != 'manual' else {}
+        self._send('open', url=url.toString(QUrl.ComponentFormattingOption.FullyEncoded), **options)
 
     @Property(int, notify=activeAudioTrackChanged)
     def activeAudioTrack(self):

@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Controls
 
 Item {
     id: screen
@@ -11,7 +10,7 @@ Item {
     property string task: ""
     property var available: []
     property string selectedTag: ""
-    readonly property bool active: waiting || secret.visible || feed.visible || channels.visible || confirm.visible
+    readonly property bool active: waiting || backupConfirm.visible || secret.visible || feed.visible || channels.visible || confirm.visible
 
     function start(kind) {
         if (active)
@@ -22,12 +21,21 @@ Item {
             report(qsTranslate("Nachtzaal", "GitHub-versies ophalen…"))
             backend.maintenanceRun("versions", "")
         } else {
-            secret.open()
+            backupConfirm.open()
         }
     }
 
+    function dismissKeyboard() {
+        if (!legacyKeyboard.visible)
+            return false
+        legacyKeyboard.finish(false, true)
+        return true
+    }
+
     function dismiss() {
-        if (secret.visible)
+        if (backupConfirm.visible)
+            backupConfirm.reject()
+        else if (secret.visible)
             secret.reject()
         else if (feed.visible)
             feed.reject()
@@ -56,14 +64,14 @@ Item {
             warning.text = qsTranslate("Nachtzaal", "Vul een wachtwoord in.")
             return
         }
-        if (task === "backup" && repeat.text !== value) {
-            warning.text = qsTranslate("Nachtzaal", "De wachtwoorden komen niet overeen.")
-            return
-        }
         secret.clear()
+        runBackupOrRestore(value)
+    }
+
+    function runBackupOrRestore(password) {
         waiting = true
         report(qsTranslate("Nachtzaal", "Even wachten…"))
-        backend.maintenanceRun(task, value)
+        backend.maintenanceRun(task, password)
     }
 
     Connections {
@@ -71,6 +79,10 @@ Item {
         ignoreUnknownSignals: true
         function onMaintenanceDone(kind, result, note) {
             screen.waiting = false
+            if (kind === "restore" && !note && result.length && result[0].legacyPasswordRequired === true) {
+                secret.open()
+                return
+            }
             if (note)
                 screen.report(note)
             if (kind === "versions" && !note && result.length) {
@@ -119,6 +131,16 @@ Item {
         }
         onRejected: screen.closed()
     }
+    TVDialog {
+        id: backupConfirm
+        objectName: "backupRestoreConfirm"
+        dialogTitle: screen.task === "backup" ? qsTranslate("Nachtzaal", "Back-up Maken") : qsTranslate("Nachtzaal", "Back-up Terugzetten")
+        explanation: screen.task === "backup" ? qsTranslate("Nachtzaal", "Maakt nachtzaal-backup.nzb op %1 en vervangt een eerdere back-up op die partitie. De back-up bevat inloggegevens en is niet versleuteld. Kopieer het bestand voor het flashen naar een veilige plek.").arg(screen.backend.backupPartitionName || "Backup") : qsTranslate("Nachtzaal", "Zet nachtzaal-backup.nzb op %1. Gebruik alleen een back-up die je vertrouwt. Herstel vervangt je huidige Marquee-instellingen en koppelingen en herstart Marquee.").arg(screen.backend.backupPartitionName || "Backup")
+        confirmLabel: screen.task === "backup" ? qsTranslate("Nachtzaal", "Opslaan") : qsTranslate("Nachtzaal", "Terugzetten")
+        ignoreKeyRepeats: true
+        onAccepted: screen.runBackupOrRestore("")
+        onRejected: screen.closed()
+    }
     FocusScope {
         id: secret
         objectName: "backupPasswordDialog"
@@ -131,8 +153,8 @@ Item {
             pass.forceActiveFocus()
         }
         function clear() {
+            legacyKeyboard.cancel()
             pass.clear()
-            repeat.clear()
             visible = false
         }
         function reject() {
@@ -171,17 +193,18 @@ Item {
                     color: "white"
                     font.pixelSize: 38
                     font.bold: true
-                    text: screen.task === "backup" ? qsTranslate("Nachtzaal", "Back-up Maken") : qsTranslate("Nachtzaal", "Back-up Terugzetten")
+                    text: qsTranslate("Nachtzaal", "Back-up Terugzetten")
                 }
                 Text {
                     width: parent.width
                     color: "#ddd"
                     font.pixelSize: 22
                     wrapMode: Text.WordWrap
-                    text: screen.task === "backup" ? qsTranslate("Nachtzaal", "Maakt nachtzaal-backup.nzb op %1 en vervangt een eerdere back-up op die partitie. Kopieer het bestand vóór het flashen naar je pc.").arg(screen.backend.backupPartitionName || "Backup") : qsTranslate("Nachtzaal", "Zet nachtzaal-backup.nzb op %1. Herstel vervangt je huidige Marquee-instellingen en koppelingen en herstart Marquee.").arg(screen.backend.backupPartitionName || "Backup")
+                    text: qsTranslate("Nachtzaal", "Deze oudere back-up is versleuteld. Vul het oorspronkelijke wachtwoord in.")
                 }
-                TextField {
+                TVEditField {
                     id: pass
+                    keyboard: legacyKeyboard
                     objectName: "profileBackupPassword"
                     width: parent.width
                     height: 54
@@ -189,27 +212,7 @@ Item {
                     echoMode: TextInput.Password
                     inputMethodHints: Qt.ImhHiddenText | Qt.ImhNoPredictiveText | Qt.ImhSensitiveData
                     placeholderText: qsTranslate("Nachtzaal", "Wachtwoord")
-                    onAccepted: {
-                        if (repeat.visible)
-                            repeat.forceActiveFocus()
-                        else
-                            screen.submitPassword()
-                    }
-                    Keys.onDownPressed: repeat.visible ? repeat.forceActiveFocus() : submit.forceActiveFocus()
-                    KeyNavigation.tab: repeat.visible ? repeat : submit
-                }
-                TextField {
-                    id: repeat
-                    objectName: "profileBackupRepeat"
-                    visible: screen.task === "backup"
-                    width: parent.width
-                    height: 54
-                    font.pixelSize: 22
-                    echoMode: TextInput.Password
-                    inputMethodHints: Qt.ImhHiddenText | Qt.ImhNoPredictiveText | Qt.ImhSensitiveData
-                    placeholderText: qsTranslate("Nachtzaal", "Herhaal Wachtwoord")
-                    onAccepted: screen.submitPassword()
-                    Keys.onUpPressed: pass.forceActiveFocus()
+                    onAccepted: submit.forceActiveFocus()
                     Keys.onDownPressed: submit.forceActiveFocus()
                     KeyNavigation.tab: submit
                 }
@@ -225,21 +228,41 @@ Item {
                     spacing: 14
                     Chip {
                         id: submit
-                        text: screen.task === "backup" ? qsTranslate("Nachtzaal", "Opslaan") : qsTranslate("Nachtzaal", "Terugzetten")
+                        text: qsTranslate("Nachtzaal", "Terugzetten")
                         onClicked: screen.submitPassword()
+                        Keys.onPressed: event => {
+                            if ([Qt.Key_Return, Qt.Key_Enter, Qt.Key_Select].includes(event.key)) {
+                                if (!event.isAutoRepeat)
+                                    clicked()
+                                event.accepted = true
+                            }
+                        }
                         KeyNavigation.right: cancel
                         KeyNavigation.tab: cancel
-                        Keys.onUpPressed: repeat.visible ? repeat.forceActiveFocus() : pass.forceActiveFocus()
+                        Keys.onUpPressed: pass.forceActiveFocus()
                     }
                     Chip {
                         id: cancel
                         text: qsTranslate("Nachtzaal", "Annuleren")
                         onClicked: secret.reject()
+                        Keys.onPressed: event => {
+                            if ([Qt.Key_Return, Qt.Key_Enter, Qt.Key_Select].includes(event.key)) {
+                                if (!event.isAutoRepeat)
+                                    clicked()
+                                event.accepted = true
+                            }
+                        }
                         KeyNavigation.left: submit
                         KeyNavigation.tab: pass
                     }
                 }
             }
+        }
+        TVFieldKeyboard {
+            id: legacyKeyboard
+            objectName: "legacyBackupKeyboard"
+            anchors.fill: parent
+            z: 300
         }
     }
 }

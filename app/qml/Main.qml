@@ -1,7 +1,6 @@
 import QtQuick
 import QtQml.Models
 import QtQuick.Window
-import QtQuick.Controls
 import QtMultimedia
 
 Window {
@@ -16,8 +15,9 @@ Window {
     visible: true
     visibility: windowed ? Window.Windowed : Window.FullScreen
     // Use the same high-contrast field on all TV setups instead of the desktop theme's thin focus cue.
-    component TVField: TextField {
+    component TVField: TVEditField {
         id: field
+        keyboard: fieldKeyboard
         implicitHeight: 60
         verticalAlignment: TextInput.AlignVCenter
         leftPadding: 19
@@ -164,8 +164,129 @@ Window {
     property int accountOriginTab: 3
     property int accountOriginRow: 0
     property bool accountFromRows: false
+    // Keep only tab preferences and a selection ID/index, never cached result
+    // models, artwork or provider records. Each entry re-fetches fresh results.
     property var memories: ({})
+    property var pendingLibraryRestore: null
+    property int libraryMemorySession: -1
     readonly property bool libraryRoot: mode === "grid" && (group === "films" || group === "series") && hub.connected
+    readonly property bool seasonPageActive: mode === "grid" && group === "children" && detail.type === "Season" && folder === detail.id
+    property var seasonMetadata: ({})
+    property bool seasonMetadataLoaded: false
+    property bool seasonEpisodesLoaded: false
+    property var seasonWatchChanges: ({})
+    readonly property var seasonEpisodes: seasonPageActive ? listing.map(row => {
+        const updated = seasonWatchChanges[row.id]
+        return updated ? Object.assign({}, row, updated) : row
+    }) : []
+    property string seasonFocus: "play"
+    property int seasonCastIndex: 0
+    property int seasonSeq: 0
+    property string seasonTicket: ""
+    function cancelSeasonDetails() {
+        if (seasonTicket && hub && typeof hub.loadSeasonDetails === "function")
+            hub.loadSeasonDetails("", "")
+        seasonTicket = ""
+    }
+    function requestSeasonDetails() {
+        if (!seasonPageActive || seasonMetadataLoaded || typeof hub.loadSeasonDetails !== "function")
+            return
+        seasonTicket = String(++seasonSeq)
+        hub.loadSeasonDetails(seasonTicket, detail.id)
+    }
+    function seasonCastTarget(direction) {
+        const people = seasonPage.people || []
+        if (!people.length)
+            return -1
+        if (!direction) {
+            if (people[seasonCastIndex] && people[seasonCastIndex].actorId)
+                return seasonCastIndex
+            return people.findIndex(person => !!person.actorId)
+        }
+        for (let i = seasonCastIndex + direction; i >= 0 && i < people.length; i += direction) {
+            if (people[i].actorId)
+                return i
+        }
+        return -1
+    }
+    function focusSeason(section, index) {
+        zone = "content"
+        seasonFocus = section
+        if (section === "episodes" && listing.length)
+            pos = Math.max(0, Math.min(index, listing.length - 1))
+        else if (section === "cast")
+            seasonCastIndex = index
+        focusRoot()
+        if (section === "episodes")
+            orientHero()
+        Qt.callLater(() => {
+            if (seasonPageActive && zone === "content" && seasonFocus === section)
+                seasonPage.reveal(section, section === "episodes" ? pos : section === "cast" ? seasonCastIndex : 0)
+        })
+    }
+    function startSeasonPlay() {
+        const candidate = seasonPage.playEpisode
+        if (!candidate || busy)
+            return
+        focusSeason("episodes", listing.findIndex(row => row.id === candidate.id))
+        beginPlay(candidate, false)
+    }
+    function activateSeasonFocus() {
+        if (seasonFocus === "play")
+            startSeasonPlay()
+        else if (seasonFocus === "cast") {
+            const person = seasonPage.people[seasonCastIndex]
+            if (person && person.actorId)
+                showPerson(person)
+        } else if (seasonFocus === "episodes")
+            openItem(rowAt(seasonEpisodes, pos))
+    }
+    function moveSeason(dx, dy) {
+        const cast = seasonCastTarget(0)
+        if (seasonFocus === "play") {
+            if (dx < 0)
+                focusRail()
+            else if (dy > 0) {
+                if (cast >= 0)
+                    focusSeason("cast", cast)
+                else if (listing.length)
+                    focusSeason("episodes", pos)
+            }
+            return
+        }
+        if (seasonFocus === "cast") {
+            if (dy < 0)
+                focusSeason("play", 0)
+            else if (dy > 0 && listing.length)
+                focusSeason("episodes", pos)
+            else if (dx) {
+                const target = seasonCastTarget(dx)
+                if (target >= 0)
+                    focusSeason("cast", target)
+                else if (dx < 0)
+                    focusRail()
+            }
+            return
+        }
+        if (!listing.length) {
+            focusSeason("play", 0)
+            return
+        }
+        const cols = Math.max(1, seasonPage.episodeColumns)
+        if (dx < 0 && pos % cols === 0) {
+            focusRail()
+            return
+        }
+        if (dy < 0 && pos < cols) {
+            focusSeason(cast >= 0 ? "cast" : "play", cast >= 0 ? cast : 0)
+            return
+        }
+        if (dx > 0 && ((pos + 1) % cols === 0 || pos + 1 >= listing.length))
+            return
+        if (dy > 0 && Math.floor(pos / cols) === Math.floor((listing.length - 1) / cols))
+            return
+        focusSeason("episodes", Math.max(0, Math.min(listing.length - 1, pos + dx + dy * cols)))
+    }
     readonly property int libraryColumns: Math.max(5, Math.round((bodyWidth - 12) / 210))
     readonly property real uiZoom: showMarqueePlayer ? 1.0 : 0.75
     function rowAt(rows, i) {
@@ -179,6 +300,13 @@ Window {
             })
     }
     function restoreLibraryPosition(i) {
+        if (seasonPageActive) {
+            Qt.callLater(() => {
+                if (seasonPageActive && zone === "content")
+                    seasonPage.reveal(seasonFocus, seasonFocus === "episodes" ? i : seasonFocus === "cast" ? seasonCastIndex : 0)
+            })
+            return
+        }
         if (libraryRoot)
             Qt.callLater(() => {
                 if (libraryRoot && zone === "content")
@@ -232,9 +360,17 @@ Window {
     // new relay GETs still obey no-cache; no-store and unversioned assets never enter.
     property int artworkSession: hub ? hub.artworkSession : -1
     onArtworkSessionChanged: {
+        memories = ({})
+        pendingLibraryRestore = null
+        cancelSeasonDetails()
+        seasonMetadata = ({})
+        seasonMetadataLoaded = false
+        seasonEpisodesLoaded = false
+        seasonWatchChanges = ({})
         if (retainedArt)
             retainedArt.clear()
         watchChanges = ({})
+        homeWatchDirty = false
         watchBusy = ""
         subtitlePick = ({})
     }
@@ -295,6 +431,139 @@ Window {
     readonly property bool networkFiles: hub.networkFilesAvailable === true
     readonly property bool canChooseSource: hub.hasPlex && hub.hasJellyfin
     property string networkKind: "smb"
+    property int smbShareTicket: 0
+    property bool smbSharePending: false
+    property string smbDiscoveryStage: ""
+    property string smbSelectedHost: ""
+    property bool smbDiscoveryUsingGuest: false
+    property var smbServerRows: []
+    property string smbServerError: ""
+    property var smbShareRows: []
+    property var smbChoiceRows: []
+    readonly property bool smbShareFormActive: mode === "networklogin" && networkKind === "smb"
+    readonly property bool smbShareDiscoveryAvailable: hub && typeof hub.discoverSmbServers === "function" && typeof hub.smbShares === "function" && typeof hub.cancelSmbShares === "function" && typeof hub.smbServerIdentity === "function" && typeof hub.smbShareIdentity === "function"
+    onSmbShareFormActiveChanged: if (!smbShareFormActive)
+        cancelSmbShareScan(false)
+    function cancelSmbRequest() {
+        const wasPending = smbSharePending
+        smbSharePending = false
+        smbShareTicket++
+        if (wasPending && smbShareDiscoveryAvailable)
+            hub.cancelSmbShares()
+    }
+    function cancelSmbShareScan(restoreFocus) {
+        if (!smbDiscoveryStage && !smbSharePending)
+            return
+        cancelSmbRequest()
+        smbDiscoveryStage = ""
+        smbSelectedHost = ""
+        smbDiscoveryUsingGuest = false
+        smbServerRows = []
+        smbServerError = ""
+        smbShareRows = []
+        smbChoiceRows = []
+        smbSharesSheet.options = []
+        smbSharesSheet.description = ""
+        smbSharesSheet.visible = false
+        if (restoreFocus && smbShareFormActive)
+            networkForm.scanFocus()
+    }
+    function startSmbDiscovery() {
+        if (!smbShareFormActive || !smbShareDiscoveryAvailable || busy)
+            return
+        cancelSmbShareScan(false)
+        smbDiscoveryStage = "servers"
+        const ticket = ++smbShareTicket
+        smbSharePending = true
+        smbSharesSheet.description = qsTranslate("NachtzaalNetworkDiscovery", "SMB-servers zoeken op het lokale netwerk…")
+        smbSharesSheet.open(qsTranslate("NachtzaalNetworkDiscovery", "Zoek SMB Shares"), [], 0)
+        hub.discoverSmbServers(ticket)
+    }
+    function validSmbChoices(rows, shares) {
+        const accepted = []
+        if (!rows || typeof rows !== "object" || typeof rows.length !== "number" || rows.length < 0 || rows.length > 4096)
+            return accepted
+        for (let i = 0; i < rows.length; i++) {
+            const row = rows[i]
+            if (!row || typeof row !== "object" || typeof row.name !== "string" || !row.name.length || row.name.length > 1024 || typeof row.address !== "string" || !row.address.length || row.address.length > 4096)
+                continue
+            const identity = shares ? hub.smbShareIdentity(row.address) : hub.smbServerIdentity(row.address)
+            if (identity && identity === (shares ? smbSelectedHost : row.address))
+                accepted.push({
+                    name: row.name,
+                    address: row.address
+                })
+        }
+        return accepted
+    }
+    function showSmbServers() {
+        smbDiscoveryStage = "servers"
+        smbSelectedHost = ""
+        smbDiscoveryUsingGuest = false
+        smbShareRows = []
+        smbChoiceRows = (networkForm.enteredAddress ? [
+                {
+                    name: qsTranslate("NachtzaalNetworkDiscovery", "Gebruik ingevulde server"),
+                    manual: true
+                }
+            ] : []).concat(smbServerRows)
+        const empty = networkForm.enteredAddress ? qsTranslate("NachtzaalNetworkDiscovery", "Geen SMB-servers gevonden. Je kunt de ingevulde server gebruiken.") : qsTranslate("NachtzaalNetworkDiscovery", "Geen SMB-servers gevonden. Vul het serveradres handmatig in.")
+        const hint = smbServerError || (smbServerRows.length ? qsTranslate("NachtzaalNetworkDiscovery", "Kies een server om de gedeelde mappen te zoeken.") : empty)
+        smbSharesSheet.description = hint
+        smbSharesSheet.open(qsTranslate("NachtzaalNetworkDiscovery", "Zoek SMB Shares"), smbChoiceRows.map(row => row.name), 0)
+    }
+    function findSmbShares(address, user, password, protocol) {
+        if (smbDiscoveryStage !== "servers" || !smbShareFormActive || !smbShareDiscoveryAvailable || busy || !address)
+            return
+        cancelSmbRequest()
+        smbDiscoveryStage = "shares"
+        smbSelectedHost = hub.smbServerIdentity(address)
+        smbChoiceRows = []
+        if (!smbSelectedHost) {
+            smbSharesSheet.description = qsTranslate("Nachtzaal", "Ongeldig SMB-adres. Gebruik smb://server/share.")
+            smbSharesSheet.open(qsTranslate("NachtzaalNetworkDiscovery", "SMB-shares"), [], 0)
+            return
+        }
+        const sameHost = smbSelectedHost === hub.smbServerIdentity(networkForm.enteredAddress)
+        smbDiscoveryUsingGuest = !sameHost && networkForm.hasCredentials
+        const ticket = ++smbShareTicket
+        smbSharePending = true
+        smbSharesSheet.description = qsTranslate("NachtzaalNetworkDiscovery", "Gedeelde mappen zoeken…")
+        smbSharesSheet.open(qsTranslate("NachtzaalNetworkDiscovery", "SMB-shares"), [], 0)
+        hub.smbShares(ticket, address, sameHost ? user : "", sameHost ? password : "", protocol)
+    }
+    function pickSmbDiscoveryOption(index) {
+        const chosen = smbChoiceRows[index]
+        if (!chosen || !smbShareFormActive) {
+            cancelSmbShareScan(true)
+            return
+        }
+        if (smbDiscoveryStage === "servers") {
+            const address = chosen.manual ? networkForm.enteredAddress : chosen.address
+            const identity = hub.smbServerIdentity(address)
+            const sameHost = !!identity && identity === hub.smbServerIdentity(networkForm.enteredAddress)
+            networkForm.requestShares(address, sameHost)
+        } else if (smbDiscoveryStage === "shares") {
+            // Validate again at the actual selection boundary. A result from
+            // another authority must never fill a form holding credentials.
+            if (!smbSelectedHost || hub.smbShareIdentity(chosen.address) !== smbSelectedHost) {
+                cancelSmbShareScan(true)
+                return
+            }
+            const sameHost = smbSelectedHost === hub.smbServerIdentity(networkForm.enteredAddress)
+            cancelSmbShareScan(true)
+            if (!sameHost)
+                networkForm.clearCredentials()
+            networkForm.fillShare(chosen.address)
+        }
+    }
+    function backSmbDiscovery() {
+        if (smbDiscoveryStage === "shares" && smbShareFormActive) {
+            cancelSmbRequest()
+            showSmbServers()
+        } else
+            cancelSmbShareScan(true)
+    }
     onCanChooseSourceChanged: {
         if (canChooseSource)
             return
@@ -309,6 +578,59 @@ Window {
     readonly property string providerLoginLabel: qsTranslate("Nachtzaal", "Inloggen")
     readonly property string providerCodeLabel: qsTranslate("Nachtzaal", "Code Connect")
     readonly property var sourcePreferenceValues: ["plex", "jellyfin", "auto"]
+    readonly property bool hadesSubtitleSettings: (typeof nativeHadesSubtitleAvailable !== "undefined" && nativeHadesSubtitleAvailable) && filmEngine !== null && filmEngine.hadesPresentation === true && typeof filmEngine.setStartupSubtitlePolicy === "function"
+    readonly property bool hadesSubtitleAutomatic: hadesSubtitleSettings && hub.hadesSubtitlePolicy !== "manual"
+    readonly property string hadesSubtitleTitle: qsTranslate("NachtzaalSubtitles", "Ondertitels")
+    readonly property string hadesSubtitleEnableTitle: qsTranslate("NachtzaalSubtitles", "Ondertitels Weergeven")
+    readonly property string hadesSubtitleLanguageTitle: qsTranslate("NachtzaalSubtitles", "Voorkeur Ondertitelspoor")
+    readonly property var hadesSubtitleLanguages: ["english", "english_sdh", "dutch"]
+    readonly property var hadesSubtitleLabels: [qsTranslate("NachtzaalSubtitles", "Engels"), qsTranslate("NachtzaalSubtitles", "Engels SDH"), qsTranslate("NachtzaalSubtitles", "Nederlands")]
+    readonly property var hadesSubtitleModes: [qsTranslate("NachtzaalSubtitles", "Uit"), qsTranslate("NachtzaalSubtitles", "Aan")]
+    readonly property var clockBackend: typeof dateTimeBackend === "undefined" ? null : dateTimeBackend
+    readonly property bool dateTimePageActive: !!clockBackend && mode === "settings" && settingSections[settingsSection]?.key === "dateTime"
+    readonly property string currentTimeText: !clockBackend || !clockBackend.currentTime ? qsTranslate("NachtzaalTime", "Niet beschikbaar") : clockBackend.currentTime
+    readonly property string timezoneText: !clockBackend || !clockBackend.timezone ? qsTranslate("NachtzaalTime", "Niet beschikbaar") : clockBackend.timezone
+    readonly property string timeSyncText: !clockBackend || clockBackend.synchronization === "unknown" ? qsTranslate("NachtzaalTime", "Status onbekend") : clockBackend.synchronization === "synced" ? qsTranslate("NachtzaalTime", "Gesynchroniseerd") : qsTranslate("NachtzaalTime", "Nog niet gesynchroniseerd")
+    property var timeZoneRegions: []
+    property var timeZoneOptions: []
+    property bool choosingTimeZoneRegion: true
+    onDateTimePageActiveChanged: {
+        if (dateTimePageActive)
+            Qt.callLater(() => {
+                if (dateTimePageActive)
+                    clockBackend.refresh()
+            })
+    }
+    Timer {
+        interval: 30000
+        repeat: true
+        running: dateTimePageActive && !timeZoneSheet.visible
+        onTriggered: clockBackend.refresh()
+    }
+    function timeZoneRegion(zoneName) {
+        const slash = zoneName.indexOf("/")
+        return slash >= 0 ? zoneName.slice(0, slash) : ""
+    }
+    function timeErrorText(error) {
+        if (error === "unavailable")
+            return qsTranslate("NachtzaalTime", "Tijdservice niet beschikbaar.")
+        if (error === "invalid")
+            return qsTranslate("NachtzaalTime", "Ongeldige tijdzone.")
+        return qsTranslate("NachtzaalTime", "Tijdinstellingen niet opgeslagen of niet beschikbaar.")
+    }
+    function openTimeRegions() {
+        if (!clockBackend || clockBackend.busy)
+            return
+        const options = clockBackend.zones
+        if (!options.length) {
+            clockBackend.refresh()
+            return
+        }
+        choosingTimeZoneRegion = true
+        timeZoneRegions = Array.from(new Set(options.map(timeZoneRegion))).sort()
+        const labels = timeZoneRegions.map(region => region || qsTranslate("NachtzaalTime", "Overige"))
+        timeZoneSheet.open(qsTranslate("NachtzaalTime", "Kies een regio"), labels, timeZoneRegions.indexOf(timeZoneRegion(clockBackend.timezone)))
+    }
     property var settingSections: [
         {
             title: qsTranslate("Nachtzaal", "Servers"),
@@ -323,17 +645,25 @@ Window {
             hint: qsTranslate("Nachtzaal", "Kies de interfacetaal en audio-uitvoer."),
             rows: [[19, languageTitle, hub.interfaceLanguage === "en" ? "English" : "Nederlands"], ...(filmOSPlayer && filmOSPlayer.audioSettingsAvailable ? [[21, audioDeviceLabel(), filmOSPlayer.audioDevice || "PulseAudio / PCM"], [22, "Audio Passthrough", audioTierLabel(0) + " / " + audioTierLabel(1)]] : [])]
         },
-        ...(hub.maintenanceAvailable ? [
+        ...(hadesSubtitleSettings ? [
+                {
+                    key: "subtitles",
+                    title: hadesSubtitleTitle,
+                    icon: 5,
+                    hint: qsTranslate("NachtzaalSubtitles", "Kies of Hades automatisch ondertitels toont bij het starten van een film of aflevering."),
+                    rows: [[33, hadesSubtitleEnableTitle, hub.hadesSubtitlePolicy === "manual" ? qsTranslate("NachtzaalSubtitles", "Niet ingesteld") : hadesSubtitleModes[hub.hadesSubtitlesEnabled ? 1 : 0]], [34, hadesSubtitleLanguageTitle, hadesSubtitleLabels[Math.max(0, hadesSubtitleLanguages.indexOf(hub.hadesSubtitleLanguage))]]]
+                }
+            ] : []), ...(hub.maintenanceAvailable ? [
                 {
                     key: "backup",
                     title: qsTranslate("Nachtzaal", "Back-up & Herstel"),
                     icon: 5,
-                    hint: qsTranslate("Nachtzaal", "Bewaar je instellingen en serverkoppelingen in een versleutelde back-up."),
+                    hint: qsTranslate("Nachtzaal", "Bewaar je instellingen en serverkoppelingen in een back-up."),
                     rows: [[26, qsTranslate("Nachtzaal", "Back-up Maken"), ""], [27, qsTranslate("Nachtzaal", "Back-up Terugzetten"), ""]]
                 },
                 {
                     key: "updates",
-                    title: qsTranslate("Nachtzaal", "Software-updates"),
+                    title: qsTranslate("Nachtzaal", "Software Updates"),
                     icon: 5,
                     hint: qsTranslate("Nachtzaal", "Bekijk en installeer beschikbare Marquee-versies."),
                     rows: [[28, qsTranslate("Nachtzaal", "Marquee Bijwerken"), qsTranslate("Nachtzaal", "Versie %1").arg(win.releaseVersion)]]
@@ -341,10 +671,26 @@ Window {
             ] : []), ...(networkFiles ? [
                 {
                     key: "metadata",
-                    title: qsTranslate("NachtzaalMetadata", "Metadata Scraper Instellingen"),
+                    title: qsTranslate("NachtzaalMetadata", "Scraper"),
                     icon: 5,
                     hint: qsTranslate("Nachtzaal", "Lokale NFO-bestanden en optionele online metadata."),
-                    rows: [[32, qsTranslate("NachtzaalMetadata", "Metadata Scraper Instellingen"), hub.smbMetadataProvider === "omdb" ? "OMDb" : qsTranslate("Nachtzaal", "Alleen Lokaal")]]
+                    rows: [[32, qsTranslate("NachtzaalMetadata", "Scraper"), hub.smbMetadataProvider === "omdb" ? "OMDb" : qsTranslate("Nachtzaal", "Alleen Lokaal")]]
+                }
+            ] : []), ...(clockBackend ? [
+                {
+                    key: "dateTime",
+                    title: qsTranslate("NachtzaalTime", "Datum & Tijd"),
+                    icon: 5,
+                    hint: qsTranslate("NachtzaalTime", "De klok synchroniseert automatisch. Kies je lokale tijdzone."),
+                    rows: [[42, qsTranslate("NachtzaalTime", "Lokale Tijd"), clockBackend.error ? timeErrorText(clockBackend.error) : clockBackend.busy ? qsTranslate("NachtzaalTime", "Bezig...") : currentTimeText], [41, qsTranslate("NachtzaalTime", "Tijdzone"), timezoneText], [43, qsTranslate("NachtzaalTime", "Automatische Tijdsynchronisatie"), timeSyncText]]
+                }
+            ] : []), ...(wifiUI.backend || networkConfigUI.backend ? [
+                {
+                    key: "wifi",
+                    title: qsTranslate("WifiSettings", "Netwerk"),
+                    icon: 6,
+                    hint: networkConfigUI.backend ? qsTranslate("NetworkConfiguration", "Ethernet en draadloze netwerken beheren") : qsTranslate("WifiSettings", "Draadloze netwerken beheren"),
+                    rows: [...(wifiUI.backend ? [[35, "WiFi", qsTranslate("WifiSettings", "Netwerken bekijken")]] : []), ...(networkConfigUI.backend ? [[44, qsTranslate("NetworkConfiguration", "Netwerkconfiguratie"), qsTranslate("NetworkConfiguration", "IPv4, IPv6 en DNS")]] : [])]
                 }
             ] : []),
         {
@@ -357,9 +703,11 @@ Window {
     ]
     property string infoHeading: ""
     property string infoBody: ""
-    function helpCard(title, body) {
+    property string infoAttribution: ""
+    function helpCard(title, body, attribution) {
         infoHeading = title
         infoBody = body
+        infoAttribution = attribution || ""
         infoDialog.open()
     }
     property var sorts: ["A–Z", qsTranslate("Nachtzaal", "Toegevoegd"), qsTranslate("Nachtzaal", "Jaar"), qsTranslate("Nachtzaal", "Waardering")]
@@ -374,14 +722,26 @@ Window {
     function setsheet() {
         hub.browseOptions(sortMode, seenMode, genre, sortDescending)
     }
-    function loadGroup(g, who, query) {
+    function loadGroup(g, who, query, restore) {
+        pendingLibraryRestore = restore || null
         group = g
         folder = who || ""
         busy = true
         setsheet()
         hub.fetch(g, folder, query || "", 0)
     }
+    function homeWatchChanged() {
+        if (mode === "home")
+            refreshHomeWatch()
+        else if (trail.some(entry => entry.mode === "home"))
+            homeWatchDirty = true
+    }
+    function refreshHomeWatch() {
+        homeWatchDirty = false
+        hub.homeSnapshot()
+    }
     function reloadHome() {
+        homeWatchDirty = false
         busy = true
         hub.home()
     }
@@ -392,8 +752,80 @@ Window {
                 hub.cancelPendingPlay()
         }
     }
+    property string pendingPowerAction: ""
+    property bool powerDispatched: false
+    property bool powerWasAccepted: false
+    function confirmPower(action) {
+        if (pendingPowerAction || !hub.canPowerOffImage || !["poweroff", "reboot"].includes(action))
+            return
+        powerDispatched = false
+        powerWasAccepted = false
+        pendingPowerAction = action
+        focusRoot()
+        // Give the black screen a fixed, bounded presentation opportunity.
+        // A queued frame-swapped signal may refer to a pre-confirmation
+        // frame, so it must never shorten this delay.
+        powerDispatch.restart()
+    }
+    function finishPowerScreen() {
+        powerDispatch.stop()
+        powerScreenWatchdog.stop()
+        acceptedPowerWatchdog.stop()
+        // Removing the overlay can synthesize a pointer move over the rail.
+        // Do not let that dismiss the recovery notice; explicit clicks and
+        // remote navigation remain immediately available.
+        powerHoverRecovery.restart()
+        pendingPowerAction = ""
+        powerDispatched = false
+        powerWasAccepted = false
+        focusRoot()
+    }
+    Timer {
+        id: powerDispatch
+        objectName: "powerDispatchTimer"
+        interval: 300
+        onTriggered: {
+            if (!pendingPowerAction || powerDispatched)
+                return
+            powerDispatched = true
+            powerScreenWatchdog.restart()
+            if (pendingPowerAction === "reboot")
+                hub.requestReboot()
+            else
+                hub.requestPowerOff()
+        }
+    }
+    Timer {
+        id: powerScreenWatchdog
+        objectName: "powerScreenWatchdog"
+        // The broker itself reports uncertain status at 8 s. This extra
+        // guard only releases the UI if the application has not shut down;
+        // it never sends or retries a power request.
+        interval: 10000
+        onTriggered: {
+            finishPowerScreen()
+            status(qsTranslate("Nachtzaal", "Geen bevestiging van Nachtzaal. Het verzoek wordt niet opnieuw verstuurd."))
+        }
+    }
+    Timer {
+        id: acceptedPowerWatchdog
+        objectName: "acceptedPowerWatchdog"
+        // A successful submission is not proof that the OS has completed
+        // shutdown. Give systemd additional time, but never lock the UI.
+        interval: 30000
+        onTriggered: {
+            finishPowerScreen()
+            status(qsTranslate("Nachtzaal", "Nachtzaal is nog actief. Het verzoek wordt niet opnieuw verstuurd."))
+        }
+    }
+    Timer {
+        id: powerHoverRecovery
+        interval: 250
+    }
     // Afsluiten is an action, not a browsing page. Highlighting it never sends a power command.
     function selectHeader(i, pressed) {
+        if (pendingPowerAction)
+            return
         if (i === tab && zone !== "header") {
             if (pressed && trail.length)
                 activateTab(i)
@@ -410,16 +842,76 @@ Window {
         } else if (nav !== i || zone !== "header")
             activateTab(i)
     }
+    function rememberLibrary() {
+        const section = tab === 1 ? "films" : tab === 2 ? "series" : ""
+        if (!section || libraryMemorySession !== artworkSession || !hub.connected)
+            return
+        const current = libraryRoot
+        const root = current ? snapshot() : trail.find(s => s.tab === tab && s.mode === "grid" && s.group === section)
+        if (!root)
+            return
+        let savedZone = root.zone
+        if (savedZone === "header")
+            savedZone = current && railReturn && railReturn.tab === tab && railReturn.mode === "grid" ? railReturn.zone : "filters"
+        if (!["filters", "content"].includes(savedZone))
+            savedZone = "filters"
+        const pending = current && pendingLibraryRestore && pendingLibraryRestore.tab === tab ? pendingLibraryRestore : null
+        // A failed/pending fetch can temporarily show filter controls while
+        // the intended poster selection remains valid for the next re-entry.
+        if (pending)
+            savedZone = pending.zone
+        const selectedRow = savedZone === "content" ? rowAt(root.listing, root.pos) : null
+        const mem = Object.assign({}, memories)
+        mem[tab] = {
+            query: root.libraryQuery,
+            sort: root.sort,
+            sortDescending: !!root.sortDescending,
+            seen: root.seen,
+            genre: root.genre,
+            zone: savedZone,
+            pos: pending ? pending.pos : root.pos,
+            id: selectedRow && selectedRow.id || (pending ? pending.id : "")
+        }
+        memories = mem
+    }
+    function finishLibraryRestore() {
+        const saved = pendingLibraryRestore
+        if (!libraryRoot || !saved || saved.tab !== tab)
+            return
+        pendingLibraryRestore = null
+        if (saved.zone === "content" && listing.length) {
+            let at = -1
+            if (saved.id)
+                at = typeof listing.indexOfId === "function" ? listing.indexOfId(saved.id) : listing.findIndex(row => row.id === saved.id || (row.copies || []).includes(saved.id))
+            pos = at >= 0 ? at : Math.max(0, Math.min(saved.pos, listing.length - 1))
+        } else {
+            pos = saved.zone === "filters" ? Math.max(0, Math.min(saved.pos, libraryFilters.length - 1)) : 0
+            if (zone === "content")
+                zone = "filters"
+            if (zone === "header" && railReturn)
+                railReturn = Object.assign({}, railReturn, {
+                    zone: "filters"
+                })
+        }
+    }
     function activateTab(i) {
+        if (networkConfigUI.visible)
+            networkConfigUI.dismiss()
+        if (wifiUI.visible)
+            wifiUI.dismiss()
+        rememberLibrary()
+        pendingLibraryRestore = null
+        cancelSeasonDetails()
+        seasonMetadata = ({})
+        seasonMetadataLoaded = false
+        seasonEpisodesLoaded = false
+        seasonFocus = "play"
+        seasonCastIndex = 0
+        fieldKeyboard.cancel()
         cancelLoading()
         railReturn = null
         searchBoard.close()
         clearPointerPeek()
-        if (!trail.length && ((tab === 1 && group === "films") || (tab === 2 && group === "series")) && mode === "grid") {
-            const mem = Object.assign({}, memories)
-            mem[tab] = snapshot()
-            memories = mem
-        }
         hub.cancelBrowse()
         busy = false
         message = ""
@@ -444,21 +936,6 @@ Window {
         caption = tabs[i]
         zone = "header"
         focusRoot()
-        if ((i === 1 || i === 2) && hub.connected && memories[i] && (memories[i].listing.length || memories[i].libraryQuery)) {
-            const x = memories[i]
-            libraryQuery = x.libraryQuery
-            listing = x.listing
-            group = x.group
-            folder = x.folder
-            pos = x.pos
-            genre = x.genre
-            sortMode = x.sort
-            sortDescending = !!x.sortDescending
-            seenMode = x.seen
-            hero = x.hero
-            showLibraryTop()
-            return
-        }
         if (i === 0) {
             if (hub.connected)
                 reloadHome()
@@ -467,8 +944,26 @@ Window {
         } else if (i === 1 || i === 2) {
             group = i === 1 ? "films" : "series"
             folder = ""
-            if (hub.connected)
-                loadGroup(group, "", "")
+            libraryMemorySession = artworkSession
+            if (hub.connected) {
+                const saved = memories[i]
+                if (saved) {
+                    libraryQuery = saved.query
+                    genre = saved.genre
+                    sortMode = saved.sort
+                    sortDescending = saved.sortDescending
+                    seenMode = saved.seen
+                    pos = saved.pos
+                    railReturn = {
+                        tab: i,
+                        mode: "grid",
+                        zone: saved.zone
+                    }
+                }
+                loadGroup(group, "", libraryQuery, saved ? Object.assign({
+                    tab: i
+                }, saved) : null)
+            }
         }
     }
     function orientHero() {
@@ -481,6 +976,8 @@ Window {
         }
     }
     function selected() {
+        if (seasonPageActive)
+            return seasonFocus === "episodes" ? rowAt(seasonEpisodes, pos) : null
         if (mode === "home") {
             const s = shelves[shelf]
             return s && s.items ? s.items[col] : null
@@ -498,12 +995,13 @@ Window {
         if (!row || !row.actorId || typeof hub.loadPerson !== "function")
             return
         const at = filmDetail.people.indexOf(row)
-        if (at >= 0) {
+        if (!seasonPageActive && at >= 0) {
             castIndex = at
             pos = 5
             zone = "content"
         }
         trail = trail.concat([snapshot()])
+        cancelSeasonDetails()
         personRecord = row
         personProfile = ({})
         personIndex = -1
@@ -517,6 +1015,12 @@ Window {
     function snapshot() {
         return {
             libraryQuery: libraryQuery,
+            seasonMetadata: seasonMetadata,
+            seasonMetadataLoaded: seasonMetadataLoaded,
+            seasonEpisodesLoaded: seasonEpisodesLoaded,
+            seasonArtworkSession: artworkSession,
+            seasonFocus: seasonFocus,
+            seasonCastIndex: seasonCastIndex,
             personRecord: personRecord,
             personProfile: personProfile,
             personIndex: personIndex,
@@ -544,6 +1048,9 @@ Window {
     }
     // Cancel when leaving the account flow, regardless of how navigation got there.
     readonly property bool inAccountFlow: ["login", "plexlogin", "networklogin", "pair", "plexchoice"].includes(mode)
+    onModeChanged: if (mode !== "networklogin" && networkForm) {
+        networkForm.clearCredentials()
+    }
     onInAccountFlowChanged: if (!inAccountFlow && hub) {
         hub.cancelPair()
         pairReturnMode = ""
@@ -552,6 +1059,7 @@ Window {
         networkForm.clearSecret()
     }
     function pop() {
+        fieldKeyboard.cancel()
         if (zone === "header" && nav === powerIndex) {
             nav = tab
             focusRoot()
@@ -599,6 +1107,7 @@ Window {
             return
         }
         if (trail.length) {
+            cancelSeasonDetails()
             const a = trail.slice()
             const x = a.pop()
             trail = a
@@ -617,6 +1126,13 @@ Window {
             caption = x.caption
             hero = x.hero
             detail = x.detail
+            seasonTicket = ""
+            const sameArt = x.seasonArtworkSession === artworkSession
+            seasonMetadata = sameArt ? (x.seasonMetadata || ({})) : ({})
+            seasonMetadataLoaded = sameArt && !!x.seasonMetadataLoaded
+            seasonEpisodesLoaded = sameArt && !!x.seasonEpisodesLoaded
+            seasonFocus = x.seasonFocus || "episodes"
+            seasonCastIndex = x.seasonCastIndex || 0
             personRecord = x.personRecord
             personProfile = x.personProfile
             personIndex = x.personIndex
@@ -630,9 +1146,15 @@ Window {
             zone = x.zone
             focusRoot()
             restoreLibraryPosition(pos)
+            if (seasonPageActive && !seasonEpisodesLoaded)
+                loadGroup("children", folder, "")
+            requestSeasonDetails()
+            if (mode === "home" && homeWatchDirty)
+                refreshHomeWatch()
             return
         }
         if (libraryRoot && zone !== "header") {
+            pendingLibraryRestore = null
             zone = zone === "content" ? "filters" : "header"
             pos = 0
             nav = tab
@@ -651,20 +1173,34 @@ Window {
     function openItem(x) {
         if (!x)
             return
-        if (mode === "home" && shelves[shelf] && shelves[shelf].key === "resume" && ['Episode', 'Movie', 'Video'].includes(x.type)) {
-            beginPlay(x, false)
-            return
-        }
+        // Continue Watching opens the same details as other title shelves;
+        // playback requires an explicit Resume or Start from beginning action.
+        const seriesParent = mode === "grid" && group === "children" && detail.type === "Series" && folder === detail.id ? detail : ({})
         trail = trail.concat([snapshot()])
+        cancelSeasonDetails()
         detail = x
         hero = x
         caption = x.title
         if (['Series', 'Season', 'CollectionFolder', 'Folder', 'BoxSet', 'UserView'].includes(x.type)) {
+            seasonMetadata = x.type === "Season" ? ({
+                    seriesTitle: x.seriesTitle || seriesParent.title || "",
+                    seasonTitle: x.title || "",
+                    overview: x.overview || seriesParent.overview || "",
+                    poster: x.poster || seriesParent.poster || "",
+                    backdrop: x.backdrop || seriesParent.backdrop || "",
+                    cast: []
+                }) : ({})
+            seasonMetadataLoaded = false
+            seasonEpisodesLoaded = false
+            seasonFocus = "play"
+            seasonCastIndex = 0
             mode = "grid"
             zone = "content"
             listing = []
             pos = 0
             loadGroup('children', x.id, '')
+            requestSeasonDetails()
+            focusRoot()
             return
         }
         mode = "detail"
@@ -689,7 +1225,7 @@ Window {
         activeTitle = x
         pendingStart = fromZero || !hub.resumeTitles
         playerLoading = true
-        const requested = subtitlePick[x.id] || ""
+        const requested = hadesSubtitleAutomatic ? "" : (subtitlePick[x.id] || "")
         if (requested && typeof hub.preparePlayWithSubtitle === "function")
             hub.preparePlayWithSubtitle(x.id, x.copies || [], requested, typeof video.chooseSubtitleStream === "function")
         else if (typeof hub.preparePlayWithCopies === "function")
@@ -772,6 +1308,7 @@ Window {
             zone = returnZone
             pos = previousPos
             focusRoot()
+            restoreLibraryPosition(pos)
         } finally {
             closingVideo = false
         }
@@ -820,16 +1357,34 @@ Window {
         // Restore the selection within the same season when it exists in the list.
         // Coming from Verder kijken, keep Home as the place Back returns to.
         let browseRow = row
-        if (mode === "detail" && trail.length && detail.id === playingRow.id) {
+        if (seasonPageActive) {
+            const dest = listing.findIndex(x => x.id === row.id || (x.copies || []).includes(row.id))
+            if (dest >= 0) {
+                browseRow = seasonEpisodes[dest]
+                focusSeason("episodes", dest)
+            }
+        } else if (mode === "detail" && trail.length && detail.id === playingRow.id) {
             const t = trail.slice(), ctx = t[t.length - 1], rows = ctx.listing || []
             const dest = ctx.group === "children" ? rows.findIndex(x => x.id === row.id || (x.copies || []).includes(row.id)) : -1
             if (dest >= 0) {
                 browseRow = rows[dest]
                 t[t.length - 1] = Object.assign({}, ctx, {
                     pos: dest,
+                    seasonFocus: "episodes",
                     hero: browseRow
                 })
                 trail = t
+            } else if (ctx.mode === "home") {
+                // Use a known merged copy if the Home snapshot contains this
+                // episode, without changing its original selection. Otherwise
+                // keep the resolved provider row; no verified mapping exists.
+                for (const homeShelf of ctx.shelves || []) {
+                    const known = (homeShelf.items || []).find(x => x.type === "Episode" && (x.copies || []).length > 1 && (x.id === row.id || x.copies.includes(row.id)))
+                    if (known) {
+                        browseRow = known
+                        break
+                    }
+                }
             }
             detail = browseRow
             hero = browseRow
@@ -852,6 +1407,7 @@ Window {
             networkLoginPage(index === 2 ? "smb" : "nfs")
     }
     property var watchChanges: ({})
+    property bool homeWatchDirty: false
     property var subtitlePick: ({})
     property var subtitleMenuRows: []
     function pickFilmSubtitle() {
@@ -892,6 +1448,10 @@ Window {
                 enterContent()
             return
         }
+        if (seasonPageActive) {
+            activateSeasonFocus()
+            return
+        }
         if (mode === "settings") {
             if (zone === "content") {
                 zone = "settingsRows"
@@ -916,7 +1476,7 @@ Window {
             return
         }
         if (mode === "detail") {
-            if (pos === 0)
+            if (pos === 0 || pos === filmDetail.posterAction)
                 beginPlay(detail, false)
             else if (pos === 1)
                 beginPlay(detail, true)
@@ -984,6 +1544,9 @@ Window {
         if (mode === "settings") {
             zone = "content"
             pos = 0
+        } else if (seasonPageActive) {
+            focusSeason(seasonFocus, seasonFocus === "episodes" ? pos : seasonCastIndex)
+            return
         } else if (mode === "search") {
             if (hub.connected)
                 focusSearch(true)
@@ -1018,6 +1581,10 @@ Window {
                 enterContent()
             return
         }
+        if (seasonPageActive) {
+            moveSeason(dx, dy)
+            return
+        }
         if (zone === "empty") {
             if (!hub.connected && dx > 0) {
                 providerIndex = Math.min(networkFiles ? 3 : 1, providerIndex + 1)
@@ -1046,9 +1613,11 @@ Window {
                 focusRail()
                 return
             }
-            if (dx)
+            if (dx) {
+                pendingLibraryRestore = null
                 pos = Math.max(0, Math.min(libraryFilters.length - 1, pos + dx))
-            else if (dy > 0 && listing.length) {
+            } else if (dy > 0 && listing.length) {
+                pendingLibraryRestore = null
                 zone = "content"
                 pos = 0
                 orientHero()
@@ -1118,7 +1687,7 @@ Window {
                     filmDetail.step(170)
                 return
             }
-            if (dx < 0 && pos === 0) {
+            if (dx < 0 && pos === filmDetail.posterAction) {
                 focusRail()
                 return
             }
@@ -1143,6 +1712,8 @@ Window {
                 return
             }
             pos = filmDetail.moveAction(pos, dx)
+            if (pos === filmDetail.posterAction || pos === 0)
+                filmDetail.resetScroll()
             return
         }
         const len = listing.length
@@ -1190,6 +1761,7 @@ Window {
         plexUrl.forceActiveFocus()
     }
     function networkLoginPage(kind) {
+        cancelSmbShareScan(false)
         rememberAccountOrigin()
         networkKind = kind
         mode = "networklogin"
@@ -1256,6 +1828,33 @@ Window {
         audioCodecSheet.open(group.name, [qsTranslate("Nachtzaal", "Uit (PCM)")].concat(group.labels), audioTier(family))
     }
     function settingsAction(i) {
+        if (i === 44) {
+            if (networkConfigUI.backend)
+                networkConfigUI.start()
+            return
+        }
+        if (i === 35) {
+            if (wifiUI.backend)
+                wifiUI.start()
+            return
+        }
+        if (clockBackend && (i === 42 || i === 43)) {
+            timeStatusDialog.open()
+            clockBackend.refresh()
+            return
+        }
+        if (clockBackend && i === 41) {
+            openTimeRegions()
+            return
+        }
+        if (i === 33 && hadesSubtitleSettings) {
+            hadesSubtitleEnableSheet.open(hadesSubtitleEnableTitle, hadesSubtitleModes, hub.hadesSubtitlePolicy === "manual" ? -1 : (hub.hadesSubtitlesEnabled ? 1 : 0))
+            return
+        }
+        if (i === 34 && hadesSubtitleSettings) {
+            hadesSubtitleLanguageSheet.open(hadesSubtitleLanguageTitle, hadesSubtitleLabels, Math.max(0, hadesSubtitleLanguages.indexOf(hub.hadesSubtitleLanguage)))
+            return
+        }
         if (i === 30 || i === 31) {
             networkLoginPage(i === 30 ? "smb" : "nfs")
             return
@@ -1293,10 +1892,11 @@ Window {
         if (i === 16) {
             const hades = filmOSPlayer && filmOSPlayer.hadesPresentation === true
             const title = qsTranslate("Nachtzaal", "Marquee voor Nachtzaal")
-            const libraries = qsTranslate("Nachtzaal", "Marquee brengt je Plex- en Jellyfin-bibliotheken samen op Nachtzaal.")
+            const libraries = networkFiles ? qsTranslate("Nachtzaal", "Marquee brengt je Plex- en Jellyfin-bibliotheken samen met lokale bibliotheken via SMB/NFS op Nachtzaal.") : qsTranslate("Nachtzaal", "Marquee brengt je Plex- en Jellyfin-bibliotheken samen op Nachtzaal.")
             const player = qsTranslate("Nachtzaal", "Films spelen af via de Hades-speler, die op Kodi is gebaseerd. Op geschikte hardware ondersteunt deze build SDR, HDR en Dolby Vision en past hij de verversingssnelheid automatisch aan de video aan.")
             const version = typeof releaseVersion === "string" && releaseVersion ? qsTranslate("Nachtzaal", "Versie %1").arg(releaseVersion) + "\n\n" : ""
-            helpCard(title, version + (hades ? libraries + "\n\n" + player : libraries))
+            const attribution = qsTranslate("NachtzaalMetadata", "OMDb API door Brian Fritz (CC BY-NC 4.0, alleen niet-commercieel gebruik).")
+            helpCard(title, version + (hades ? libraries + "\n\n" + player : libraries), attribution)
             return
         }
         if (i === 0) {
@@ -1313,6 +1913,9 @@ Window {
         }
     }
     function remoteHome() {
+        if (pendingPowerAction)
+            return
+        cancelSmbShareScan(false)
         if (startupHold) {
             stopPlay()
             activateTab(0)
@@ -1320,6 +1923,14 @@ Window {
         }
         if (playback && !nativeBusy && !hub.activeExternal && !returnPrompt && tvPlayer.dismissTopLayer())
             return
+        if (networkConfigUI.visible) {
+            networkConfigUI.dismiss()
+            return
+        }
+        if (wifiUI.visible) {
+            wifiUI.dismiss()
+            return
+        }
         if (metadataUI.active) {
             metadataUI.dismiss()
             return
@@ -1328,7 +1939,7 @@ Window {
             maintenanceUI.dismiss()
             return
         }
-        for (const dialog of [networkLogoutDialog, networkProtocolSheet, infoDialog, nextDialog, filterSheet, subtitleSheet, languageSheet, sourcePreferenceSheet, audioDeviceSheet, audioCodecSheet, powerDialog, logoutDialog]) {
+        for (const dialog of [networkLogoutDialog, networkProtocolSheet, smbSharesSheet, infoDialog, nextDialog, filterSheet, subtitleSheet, languageSheet, timeZoneSheet, timeStatusDialog, hadesSubtitleEnableSheet, hadesSubtitleLanguageSheet, sourcePreferenceSheet, audioDeviceSheet, audioCodecSheet, powerDialog, logoutDialog]) {
             if (dialog.visible)
                 dialog.reject()
         }
@@ -1375,12 +1986,23 @@ Window {
         loadGroup("search", "", term)
     }
     function remoteSearch(query) {
+        if (pendingPowerAction)
+            return
+        cancelSmbShareScan(false)
         if (playback)
             stopPlay()
         playerLoading = false
         startRequested = false
         returnPrompt = false
         nativeBusy = false
+        if (networkConfigUI.visible) {
+            networkConfigUI.dismiss()
+            return
+        }
+        if (wifiUI.visible) {
+            wifiUI.dismiss()
+            return
+        }
         if (metadataUI.active) {
             metadataUI.dismiss()
             return
@@ -1389,7 +2011,7 @@ Window {
             maintenanceUI.dismiss()
             return
         }
-        for (const dialog of [networkLogoutDialog, networkProtocolSheet, infoDialog, nextDialog, filterSheet, subtitleSheet, languageSheet, sourcePreferenceSheet, audioDeviceSheet, audioCodecSheet, powerDialog, logoutDialog]) {
+        for (const dialog of [networkLogoutDialog, networkProtocolSheet, smbSharesSheet, infoDialog, nextDialog, filterSheet, subtitleSheet, languageSheet, timeZoneSheet, timeStatusDialog, hadesSubtitleEnableSheet, hadesSubtitleLanguageSheet, sourcePreferenceSheet, audioDeviceSheet, audioCodecSheet, powerDialog, logoutDialog]) {
             if (dialog.visible)
                 dialog.reject()
         }
@@ -1478,18 +2100,22 @@ Window {
     // Called before Qt Quick delegates can swallow a dedicated remote key.
     // Scope is this Marquee window only; operating-system media capture is not used.
     function remoteSpecial(k, repeat) {
+        if (pendingPowerAction)
+            return true
         if (k === Qt.Key_Back) {
             if (repeat)
                 return true
             if (metadataUI.active) {
-                metadataUI.dismiss()
+                if (!metadataUI.dismissKeyboard())
+                    metadataUI.dismiss()
                 return true
             }
             if (maintenanceUI.active) {
-                maintenanceUI.dismiss()
+                if (!maintenanceUI.dismissKeyboard())
+                    maintenanceUI.dismiss()
                 return true
             }
-            const dialog = [networkLogoutDialog, networkProtocolSheet, sourcePreferenceSheet, audioDeviceSheet, audioCodecSheet, languageSheet, subtitleSheet, filterSheet, logoutDialog, powerDialog, nextDialog, infoDialog].find(x => x.visible)
+            const dialog = [networkLogoutDialog, networkProtocolSheet, smbSharesSheet, sourcePreferenceSheet, audioDeviceSheet, audioCodecSheet, languageSheet, timeZoneSheet, timeStatusDialog, hadesSubtitleEnableSheet, hadesSubtitleLanguageSheet, subtitleSheet, filterSheet, logoutDialog, powerDialog, nextDialog, infoDialog].find(x => x.visible)
             if (dialog) {
                 dialog.reject()
                 return true
@@ -1513,7 +2139,7 @@ Window {
         }
         if (playback)
             return press(k, false)
-        const blocked = searchBoard.visible || [sourcePreferenceSheet, audioDeviceSheet, audioCodecSheet, languageSheet, subtitleSheet, filterSheet, logoutDialog, powerDialog, nextDialog, infoDialog].some(x => x.visible)
+        const blocked = fieldKeyboard.visible || searchBoard.visible || [smbSharesSheet, sourcePreferenceSheet, audioDeviceSheet, audioCodecSheet, languageSheet, timeZoneSheet, timeStatusDialog, hadesSubtitleEnableSheet, hadesSubtitleLanguageSheet, subtitleSheet, filterSheet, logoutDialog, powerDialog, nextDialog, infoDialog].some(x => x.visible)
         if (!blocked && !playerLoading && (k === Qt.Key_MediaPlay || k === Qt.Key_MediaTogglePlayPause)) {
             const row = mode === "detail" ? detail : (zone === "content" && ["home", "grid", "search"].includes(mode) ? selected() : null)
             if (row && row.id && ["Movie", "Episode", "Video"].includes(row.type)) {
@@ -1524,6 +2150,14 @@ Window {
         return false
     }
     function press(k, repeat) {
+        if (pendingPowerAction)
+            return true
+        if (networkConfigUI.visible)
+            return networkConfigUI.handle(k, repeat)
+        if (wifiUI.visible)
+            return wifiUI.handle(k, repeat)
+        if (fieldKeyboard.visible)
+            return fieldKeyboard.handle(k, "", 0, repeat)
         if (searchBoard.visible && k !== Qt.Key_Home && k !== Qt.Key_HomePage)
             return searchBoard.handle(k, "", 0, repeat)
         if (searchBoard.visible)
@@ -1643,7 +2277,37 @@ Window {
     Connections {
         target: hub
         ignoreUnknownSignals: true
+        function onSmbServersReady(ticket, rows, error) {
+            if (smbDiscoveryStage !== "servers" || !smbSharePending || ticket !== smbShareTicket || !smbShareFormActive || !smbSharesSheet.visible)
+                return
+            smbSharePending = false
+            smbServerError = error || ""
+            smbServerRows = error ? [] : validSmbChoices(rows, false)
+            showSmbServers()
+        }
+        function onSmbSharesReady(ticket, rows, error) {
+            if (smbDiscoveryStage !== "shares" || !smbSharePending || ticket !== smbShareTicket || !smbShareFormActive || !smbSharesSheet.visible)
+                return
+            smbSharePending = false
+            smbShareRows = error ? [] : validSmbChoices(rows, true)
+            smbChoiceRows = smbShareRows
+            const hint = error || (smbShareRows.length ? qsTranslate("NachtzaalNetworkDiscovery", "Kies een gedeelde map. Selecteer daarna Verbinden om de koppeling te maken.") : qsTranslate("NachtzaalNetworkDiscovery", "Geen gedeelde mappen gevonden."))
+            smbSharesSheet.description = hint + (smbDiscoveryUsingGuest ? " " + qsTranslate("NachtzaalNetworkDiscovery", "De inloggegevens van de ingevulde server worden niet voor deze server gebruikt.") : "") + (!smbShareRows.length ? " " + qsTranslate("NachtzaalNetworkDiscovery", "Ga terug en vul indien nodig de gebruikersnaam en het wachtwoord in.") : "")
+            smbSharesSheet.options = smbShareRows.map(row => row.name)
+            smbSharesSheet.cursor = 0
+        }
+        function onPowerAccepted() {
+            if (pendingPowerAction && powerDispatched && !powerWasAccepted) {
+                powerWasAccepted = true
+                powerScreenWatchdog.stop()
+                acceptedPowerWatchdog.restart()
+            }
+        }
         function onPowerMessage(text) {
+            // Refusal, timeout, failure and Preview's simulated action all
+            // report a message without the broker's success-only signal.
+            if (pendingPowerAction && !powerWasAccepted)
+                finishPowerScreen()
             status(text)
         }
         function onDisplayWarning(text) {
@@ -1665,6 +2329,18 @@ Window {
             if (previousEpisodePending)
                 playPreviousFromShelf()
         }
+        function onSeasonDetailsReady(ticket, value) {
+            if (!seasonPageActive || ticket !== seasonTicket)
+                return
+            const fresh = Object.assign({}, seasonMetadata)
+            for (const [key, item] of Object.entries(value || ({}))) {
+                if (item && (!Array.isArray(item) || item.length))
+                    fresh[key] = item
+            }
+            seasonMetadata = fresh
+            seasonMetadataLoaded = true
+            seasonTicket = ""
+        }
         function onPreviewReady(key, value) {
             if (key === previewKey) {
                 previewData = value
@@ -1678,6 +2354,9 @@ Window {
             if (Array.isArray(data.titles))
                 personLoading = false
         }
+        function onWatchHomeRefreshed() {
+            homeWatchChanged()
+        }
         function onWatchStatusReady(id, data, error) {
             if (watchBusy === id)
                 watchBusy = ""
@@ -1690,8 +2369,14 @@ Window {
             let updated = Object.assign({}, watchChanges)
             updated[id] = data.played
             watchChanges = updated
+            let progressUpdates = Object.assign({}, seasonWatchChanges)
+            progressUpdates[id] = Object.assign({}, data)
+            seasonWatchChanges = progressUpdates
             if (detail.id === id)
                 detail = Object.assign({}, detail, data)
+            // Back normally restores a navigation snapshot, including the old
+            // Home shelves. Refresh only after a confirmed watch mutation.
+            homeWatchChanged()
             status(data.played ? qsTranslate("Nachtzaal", "Gemarkeerd als bekeken") : qsTranslate("Nachtzaal", "Gemarkeerd als niet bekeken"))
         }
     }
@@ -1713,6 +2398,7 @@ Window {
                 return
             listing = rows
             busy = false
+            finishLibraryRestore()
             if (zone === "content" && listing.length) {
                 pos = Math.min(pos, listing.length - 1)
                 orientHero()
@@ -1725,6 +2411,15 @@ Window {
                 return
             listing = items
             busy = false
+            finishLibraryRestore()
+            if (libraryRoot && zone === "content" && listing.length)
+                restoreLibraryPosition(pos)
+            if (seasonPageActive) {
+                seasonEpisodesLoaded = true
+                pos = Math.max(0, Math.min(pos, listing.length - 1))
+                if (zone === "content" && seasonFocus === "episodes")
+                    restoreLibraryPosition(pos)
+            }
             if (sec === "search" && mode === "search") {
                 searchNoMatches = !listing.length
                 if (searchNoMatches && zone === "content")
@@ -1735,21 +2430,30 @@ Window {
         }
         function onHomeLoaded(data) {
             pruneArt()
-            memories = ({})
             if (mode !== "home")
                 return
+            const oldShelf = shelves[shelf]
+            const oldId = oldShelf && oldShelf.items[col] ? oldShelf.items[col].id : ""
+            const sameShelf = oldShelf ? data.findIndex(row => row.key === oldShelf.key) : -1
+            changeHero.stop()
+            clearPointerPeek()
             shelves = data
             busy = false
             if (data.length) {
-                shelf = Math.max(0, Math.min(shelf, data.length - 1))
-                col = Math.max(0, Math.min(col, data[shelf].items.length - 1))
-                hero = data[shelf].items[col] || ({})
-                if (zone === "empty") {
+                shelf = sameShelf >= 0 ? sameShelf : Math.max(0, Math.min(shelf, data.length - 1))
+                const items = data[shelf].items
+                const sameTitle = sameShelf >= 0 && oldId ? items.findIndex(row => row.id === oldId) : -1
+                col = sameTitle >= 0 ? sameTitle : Math.max(0, Math.min(sameShelf >= 0 ? col : 0, items.length - 1))
+                hero = items[col] || ({})
+                activeTitle = hero
+                if (zone === "empty")
                     zone = "content"
-                    orientHero()
-                }
-            } else if (zone === "content")
-                zone = "empty"
+            } else {
+                shelf = col = 0
+                hero = activeTitle = ({})
+                if (zone === "content")
+                    zone = "empty"
+            }
         }
         function onFailed(tag, msg) {
             if (tag === "plexChoice") {
@@ -1763,8 +2467,21 @@ Window {
                     playPreviousFromShelf()
                 return
             }
-            if (tag === "nextEpisode" || tag === "intro")
+            if (tag === "nextEpisode" || tag === "intro" || tag === "seasonDetails")
                 return
+            if (tag === "browse" && pendingLibraryRestore) {
+                // Keep the intended selection across transient errors. The
+                // user can still explicitly choose a new filter or go Back.
+                if (libraryRoot) {
+                    pos = 0
+                    if (zone === "content")
+                        zone = "filters"
+                    if (zone === "header" && railReturn)
+                        railReturn = Object.assign({}, railReturn, {
+                            zone: "filters"
+                        })
+                }
+            }
             if (tag === "play" && typeof hub.cancelPendingPlay === "function")
                 hub.cancelPendingPlay()
             busy = false
@@ -1779,6 +2496,7 @@ Window {
             pairReturnMode = ""
             password.text = ""
             shelves = []
+            libraryMemorySession = -1
             memories = ({})
             activateTab(0)
         }
@@ -1842,9 +2560,11 @@ Window {
             startupHold = !externalPlayback && typeof hub.expectVideo === "function" && hub.expectVideo(url) === true
             if (!externalPlayback && typeof hub.playbackVideoOutput === "function")
                 video.videoOutput = hub.playbackVideoOutput(url, screen, screen.videoSink)
+            if (hadesSubtitleSettings)
+                video.setStartupSubtitlePolicy(hub.hadesSubtitlePolicy)
             video.source = url
             resolveNext()
-            if (typeof hub.playbackSubtitleChoice === "function")
+            if (!hadesSubtitleAutomatic && typeof hub.playbackSubtitleChoice === "function")
                 tvPlayer.preselectSubtitle(hub.playbackSubtitleChoice())
             if (startupHold) {
                 startProbe.restart()
@@ -1891,8 +2611,8 @@ Window {
         }
         Image {
             anchors.fill: parent
-            visible: (mode === "home" || mode === "detail") && !showMarqueePlayer
-            source: visible ? (homeHero.backdrop || "") : ""
+            visible: (mode === "home" || mode === "detail" || seasonPageActive) && !showMarqueePlayer
+            source: visible ? (seasonPageActive ? (seasonMetadata.backdrop || detail.backdrop || "") : (homeHero.backdrop || "")) : ""
             asynchronous: true
             cache: true
             sourceSize.width: 1920
@@ -1944,9 +2664,9 @@ Window {
             activeTab: tab
             focusedTab: nav
             ownsFocus: zone === "header"
-            readonly property bool railBlocked: metadataUI.active || maintenanceUI.active || returnPrompt || playerLoading || searchBoard.visible || [networkLogoutDialog, networkProtocolSheet, infoDialog, nextDialog, filterSheet, subtitleSheet, languageSheet, sourcePreferenceSheet, audioDeviceSheet, audioCodecSheet, powerDialog, logoutDialog].some(dialog => dialog.visible)
+            readonly property bool railBlocked: networkConfigUI.visible || wifiUI.visible || metadataUI.active || maintenanceUI.active || returnPrompt || playerLoading || searchBoard.visible || fieldKeyboard.visible || [networkLogoutDialog, networkProtocolSheet, smbSharesSheet, infoDialog, nextDialog, filterSheet, subtitleSheet, languageSheet, timeZoneSheet, timeStatusDialog, hadesSubtitleEnableSheet, hadesSubtitleLanguageSheet, sourcePreferenceSheet, audioDeviceSheet, audioCodecSheet, powerDialog, logoutDialog].some(dialog => dialog.visible)
             onBrowse: i => {
-                if (hub.pointerCanPreview() && !railBlocked)
+                if (hub.pointerCanPreview() && !railBlocked && !powerHoverRecovery.running)
                     selectHeader(i, false)
             }
             onChoose: i => {
@@ -1994,7 +2714,7 @@ Window {
                         textFormat: Text.PlainText
                         width: parent.width
                         elide: Text.ElideRight
-                        text: homeHero.sub ? homeHero.sub : (hub.interfaceLanguage === "en" ? "Your films and series in one place." : "Je films en series op één plek.")
+                        text: homeHero.sub ? homeHero.sub : qsTranslate("Nachtzaal", "Je films en series op één plek.")
                         color: "#bfc2c9"
                         font.pixelSize: 22
                     }
@@ -2036,6 +2756,9 @@ Window {
                     objectName: "homeQuality"
                     anchors.bottom: parent.bottom
                     width: parent.width
+                    // A movie or episode has exact source badges. Keep the explicit
+                    // sample-episode heading for a series-level preview.
+                    showBadges: ["Movie", "Episode"].includes(homeHero.type)
                     info: heroPanel.matchingPreview
                 }
             }
@@ -2140,7 +2863,7 @@ Window {
                 selection: pos
                 focusZone: zone
                 columns: libraryColumns
-                showPosterRatings: group === "films"
+                showPosterRatings: ["films", "series"].includes(group)
                 onAlignSelection: i => {
                     if (zone === "content") {
                         pos = i
@@ -2199,7 +2922,7 @@ Window {
             y: 76
             width: bodyWidth
             height: canvas.height - y - 45
-            visible: !libraryRoot && (mode === "grid" || mode === "search") && !showMarqueePlayer
+            visible: !libraryRoot && !seasonPageActive && (mode === "grid" || mode === "search") && !showMarqueePlayer
             Text {
                 textFormat: Text.PlainText
                 text: caption
@@ -2212,6 +2935,7 @@ Window {
             TVField {
                 id: search
                 objectName: "search"
+                keyboard: null
                 y: 70
                 width: 710
                 height: 55
@@ -2330,6 +3054,47 @@ Window {
                 }
             }
         }
+        SeasonPage {
+            id: seasonPage
+            objectName: "seasonPage"
+            x: bodyLeft
+            y: 72
+            width: bodyWidth
+            height: canvas.height - y - 28
+            visible: seasonPageActive && !showMarqueePlayer
+            record: seasonPageActive ? detail : ({})
+            metadata: seasonPageActive ? seasonMetadata : ({})
+            episodes: seasonEpisodes
+            loading: busy
+            currentEpisode: pos
+            currentCast: seasonCastIndex
+            focusSection: zone === "content" ? seasonFocus : "header"
+            onPlayRequested: startSeasonPlay()
+            onEpisodePicked: index => {
+                if (index >= 0 && index < listing.length) {
+                    focusSeason("episodes", index)
+                    openItem(rowAt(seasonEpisodes, index))
+                }
+            }
+            onCastPicked: index => {
+                if (seasonPage.people[index] && seasonPage.people[index].actorId) {
+                    focusSeason("cast", index)
+                    showPerson(seasonPage.people[index])
+                }
+            }
+            onEpisodePointed: index => {
+                if (zone === "content" && hub.pointerCanPreview())
+                    focusSeason("episodes", index)
+            }
+            onCastPointed: index => {
+                if (zone === "content" && hub.pointerCanPreview() && seasonPage.people[index] && seasonPage.people[index].actorId)
+                    focusSeason("cast", index)
+            }
+            onPlayPointed: {
+                if (zone === "content" && hub.pointerCanPreview())
+                    focusSeason("play", 0)
+            }
+        }
         MovieDetail {
             id: filmDetail
             objectName: "filmDetail"
@@ -2339,6 +3104,7 @@ Window {
             height: canvas.height
             visible: mode === "detail" && !showMarqueePlayer
             record: detail
+            resumeEnabled: hub ? hub.resumeTitles === true : false
             info: previewKey && previewDataKey === previewKey ? previewData : ({})
             activeCast: zone === "content" && pos === 5 ? castIndex : -1
             onPickPerson: row => showPerson(row)
@@ -2346,7 +3112,8 @@ Window {
             canMark: /^p_[0-9]+$/.test(detail.id || "") && (detail.type === "Movie" || detail.type === "Episode") && typeof hub.markPlexWatched === "function"
             marking: watchBusy === detail.id
             softwareSubtitles: typeof video.chooseSubtitleStream === "function"
-            chosenSubtitle: subtitlePick[detail.id] || ""
+            subtitleSelectionEnabled: !hadesSubtitleAutomatic
+            chosenSubtitle: hadesSubtitleAutomatic ? "" : (subtitlePick[detail.id] || "")
             watchedOverride: watchChanges[detail.id]
             onPickAction: index => {
                 zone = "content"
@@ -2456,6 +3223,7 @@ Window {
                     enabled: !busy
                     KeyNavigation.right: quickLogin
                     KeyNavigation.up: password
+                    KeyNavigation.down: jellyfinSignOut.visible && jellyfinSignOut.enabled ? jellyfinSignOut : null
                     Keys.onReturnPressed: clicked()
                     Keys.onEnterPressed: clicked()
                     Keys.onSelectPressed: clicked()
@@ -2472,6 +3240,7 @@ Window {
                     KeyNavigation.left: signin
                     KeyNavigation.right: cancelLogin
                     KeyNavigation.up: password
+                    KeyNavigation.down: jellyfinSignOut.visible && jellyfinSignOut.enabled ? jellyfinSignOut : null
                     Keys.onReturnPressed: clicked()
                     Keys.onEnterPressed: clicked()
                     Keys.onSelectPressed: clicked()
@@ -2492,7 +3261,7 @@ Window {
                     objectName: "jellyfinBack"
                     text: qsTranslate("Nachtzaal", "Terug")
                     KeyNavigation.left: quickLogin
-                    KeyNavigation.down: jellyfinSignOut.visible ? jellyfinSignOut : null
+                    KeyNavigation.down: jellyfinSignOut.visible && jellyfinSignOut.enabled ? jellyfinSignOut : null
                     KeyNavigation.up: password
                     Keys.onReturnPressed: clicked()
                     Keys.onEnterPressed: clicked()
@@ -2591,6 +3360,7 @@ Window {
                     enabled: !busy
                     KeyNavigation.right: plexPair
                     KeyNavigation.up: plexToken
+                    KeyNavigation.down: plexSignOut.visible && plexSignOut.enabled ? plexSignOut : null
                     Keys.onReturnPressed: clicked()
                     Keys.onEnterPressed: clicked()
                     Keys.onSelectPressed: clicked()
@@ -2608,6 +3378,7 @@ Window {
                     KeyNavigation.left: plexGo
                     KeyNavigation.right: plexCancel
                     KeyNavigation.up: plexToken
+                    KeyNavigation.down: plexSignOut.visible && plexSignOut.enabled ? plexSignOut : null
                     Keys.onReturnPressed: clicked()
                     Keys.onEnterPressed: clicked()
                     Keys.onSelectPressed: clicked()
@@ -2618,7 +3389,7 @@ Window {
                     objectName: "plexBack"
                     text: qsTranslate("Nachtzaal", "Terug")
                     KeyNavigation.left: plexPair
-                    KeyNavigation.down: plexSignOut.visible ? plexSignOut : null
+                    KeyNavigation.down: plexSignOut.visible && plexSignOut.enabled ? plexSignOut : null
                     KeyNavigation.up: plexToken
                     Keys.onReturnPressed: clicked()
                     Keys.onEnterPressed: clicked()
@@ -2649,13 +3420,19 @@ Window {
             width: 850
             visible: mode === "networklogin" && !showMarqueePlayer
             kind: networkKind
+            keyboard: fieldKeyboard
             busy: win.busy
+            discoveryAvailable: smbShareDiscoveryAvailable
             linked: networkKind === "smb" ? hub.hasSmb === true : hub.hasNfs === true
             onCancelled: pop()
             onSubmitted: (url, user, password, protocol) => {
+                cancelSmbShareScan(false)
                 win.busy = true
                 hub.networkLogin(networkKind, url, user, password, protocol)
             }
+            onDiscoveryRequested: startSmbDiscovery()
+            onScanRequested: (address, user, password, protocol) => findSmbShares(address, user, password, protocol)
+            onScanInputsChanged: cancelSmbShareScan(false)
             onChooseProtocol: networkProtocolSheet.open(qsTranslate("Nachtzaal", "Protocolversie"), networkForm.protocolLabels, Math.max(0, networkForm.protocolValues.indexOf(networkForm.protocol)))
             onUnlinkRequested: networkLogoutDialog.open()
         }
@@ -2884,6 +3661,11 @@ Window {
                 }
             }
         }
+        TVFieldKeyboard {
+            id: fieldKeyboard
+            anchors.fill: parent
+            z: 250
+        }
         TVSearchKeyboard {
             id: searchBoard
             anchors.fill: parent
@@ -2896,12 +3678,35 @@ Window {
             onSearch: submitSearch(searchBoard.query)
             onDismiss: win.dismissSearch()
         }
+        NetworkConfiguration {
+            id: networkConfigUI
+            anchors.fill: parent
+            z: 120
+            backend: typeof networkConfigBackend === "undefined" ? null : networkConfigBackend
+            keyboard: fieldKeyboard
+            onClosed: focusRoot()
+        }
+        WifiSettings {
+            id: wifiUI
+            anchors.fill: parent
+            z: 120
+            backend: typeof wifiBackend === "undefined" ? null : wifiBackend
+            keyboard: fieldKeyboard
+            onClosed: focusRoot()
+        }
         MetadataSettings {
             id: metadataUI
             anchors.fill: parent
             z: 120
             backend: hub
             onClosed: focusRoot()
+        }
+        TVChoices {
+            id: smbSharesSheet
+            objectName: "smbSharesSheet"
+            forwardHome: true
+            onDismissed: backSmbDiscovery()
+            onPicked: at => pickSmbDiscoveryOption(at)
         }
         TVChoices {
             id: networkProtocolSheet
@@ -2921,6 +3726,7 @@ Window {
             onAccepted: {
                 if (hub.networkLogout(networkKind)) {
                     shelves = []
+                    libraryMemorySession = -1
                     memories = ({})
                     activateTab(0)
                 } else
@@ -2939,8 +3745,10 @@ Window {
         }
         TVDialog {
             id: infoDialog
+            objectName: "infoDialog"
             dialogTitle: infoHeading
             explanation: infoBody
+            attribution: infoAttribution
             confirmLabel: qsTranslate("Nachtzaal", "Begrepen")
             single: true
             onAccepted: focusRoot()
@@ -2954,6 +3762,50 @@ Window {
             dialogTitle: qsTranslate("Nachtzaal", "Volgende aflevering afspelen?")
             onAccepted: skipEpisode(1)
             onRejected: focusRoot()
+        }
+        TVDialog {
+            id: timeStatusDialog
+            objectName: "timeStatusDialog"
+            ignoreKeyRepeats: true
+            dialogTitle: qsTranslate("NachtzaalTime", "Automatische Tijdsynchronisatie")
+            explanation: qsTranslate("NachtzaalTime", "Automatische tijdsynchronisatie via NTP blijft ingeschakeld. Vernieuwen vraagt alleen de actuele status op.") + "\n\n" + qsTranslate("NachtzaalTime", "Status: %1").arg(clockBackend?.busy ? qsTranslate("NachtzaalTime", "Bezig...") : clockBackend?.error ? qsTranslate("NachtzaalTime", "Tijdservice niet beschikbaar.") : timeSyncText) + "\n" + qsTranslate("NachtzaalTime", "Lokale Tijd: %1").arg(currentTimeText) + "\n" + qsTranslate("NachtzaalTime", "Tijdzone: %1").arg(timezoneText)
+            confirmLabel: qsTranslate("NachtzaalTime", "Vernieuwen")
+            cancelLabel: qsTranslate("NachtzaalTime", "Terug")
+            keepOpenOnConfirm: true
+            onAccepted: {
+                if (clockBackend && !clockBackend.busy)
+                    clockBackend.refresh()
+            }
+            onRejected: focusRoot()
+        }
+        TVChoices {
+            id: timeZoneSheet
+            objectName: "timeZoneSheet"
+            onDismissed: focusRoot()
+            onPicked: at => {
+                if (choosingTimeZoneRegion) {
+                    const region = timeZoneRegions[at]
+                    if (region === undefined) {
+                        focusRoot()
+                        return
+                    }
+                    choosingTimeZoneRegion = false
+                    timeZoneOptions = clockBackend.zones.filter(z => timeZoneRegion(z) === region)
+                    timeZoneSheet.open(qsTranslate("NachtzaalTime", "Kies een tijdzone"), timeZoneOptions, timeZoneOptions.indexOf(clockBackend.timezone))
+                    return
+                }
+                const value = timeZoneOptions[at]
+                if (value)
+                    clockBackend.setTimezone(value)
+                focusRoot()
+            }
+        }
+        Connections {
+            target: clockBackend
+            function onCompleted(result) {
+                if (dateTimePageActive && !result.ok)
+                    status(timeErrorText(result.error))
+            }
         }
         TVChoices {
             id: audioDeviceSheet
@@ -3030,6 +3882,28 @@ Window {
             }
         }
         TVChoices {
+            id: hadesSubtitleEnableSheet
+            objectName: "hadesSubtitleEnableSheet"
+            description: qsTranslate("NachtzaalSubtitles", "Zet aan om het gekozen ondertitelspoor automatisch te selecteren en weer te geven. Zet uit om ondertitels bij het starten uit te schakelen. Je kunt tijdens het afspelen altijd een ander spoor kiezen.")
+            onDismissed: focusRoot()
+            onPicked: at => {
+                if (at === 0 || at === 1)
+                    hub.setHadesSubtitlesEnabled(at === 1)
+                focusRoot()
+            }
+        }
+        TVChoices {
+            id: hadesSubtitleLanguageSheet
+            objectName: "hadesSubtitleLanguageSheet"
+            description: qsTranslate("NachtzaalSubtitles", "SDH bevat ook geluidseffecten en sprekerinformatie. Als Engels of Engels SDH ontbreekt, wordt waar mogelijk het andere Engelse spoor gebruikt. Er wordt geen andere taal gekozen.")
+            onDismissed: focusRoot()
+            onPicked: at => {
+                if (hadesSubtitleLanguages[at])
+                    hub.setHadesSubtitleLanguage(hadesSubtitleLanguages[at])
+                focusRoot()
+            }
+        }
+        TVChoices {
             id: subtitleSheet
             objectName: "filmSubtitleSheet"
             onDismissed: focusRoot()
@@ -3071,14 +3945,8 @@ Window {
             confirmLabel: qsTranslate("Nachtzaal", "Herstarten")
             extraLabel: qsTranslate("Nachtzaal", "Uitschakelen")
             onRejected: focusRoot()
-            onAccepted: {
-                focusRoot()
-                hub.requestReboot()
-            }
-            onExtraAccepted: {
-                focusRoot()
-                hub.requestPowerOff()
-            }
+            onAccepted: confirmPower("reboot")
+            onExtraAccepted: confirmPower("poweroff")
         }
         TVDialog {
             id: logoutDialog
@@ -3096,6 +3964,7 @@ Window {
                     return
                 }
                 shelves = []
+                libraryMemorySession = -1
                 memories = ({})
                 activateTab(0)
             }
@@ -3107,6 +3976,19 @@ Window {
                 else
                     focusRoot()
             }
+        }
+    }
+    Rectangle {
+        objectName: "powerBlackScreen"
+        anchors.fill: parent
+        z: 1000
+        visible: !!pendingPowerAction
+        color: "black"
+        MouseArea {
+            anchors.fill: parent
+            hoverEnabled: true
+            acceptedButtons: Qt.AllButtons
+            onWheel: wheel => wheel.accepted = true
         }
     }
     // The HDMI projector may appear after login. Follow the actual system

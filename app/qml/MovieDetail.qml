@@ -6,6 +6,9 @@ Item {
     property var record: ({})
     property var info: ({})
     property int currentAction: -1
+    property bool resumeEnabled: true
+    readonly property int posterAction: 6
+    readonly property string playLabel: page.resumeEnabled && page.record.progress > 0 ? qsTranslate("Nachtzaal", "Verder kijken") : qsTranslate("Nachtzaal", "Afspelen")
     signal pickAction(int index)
     signal pickPerson(var row)
     readonly property var people: meta.cast || []
@@ -47,9 +50,10 @@ Item {
     property bool canMark: false
     property bool marking: false
     property bool softwareSubtitles: false
+    property bool subtitleSelectionEnabled: true
     property string chosenSubtitle: ""
     readonly property var subtitleOptions: (meta.subtitleChoices || []).filter(s => !softwareSubtitles || s.software)
-    readonly property bool canChooseSubtitle: subtitleOptions.length > 0
+    readonly property bool canChooseSubtitle: subtitleSelectionEnabled && subtitleOptions.length > 0
     readonly property string subtitleLabel: chosenSubtitle === "off" ? qsTranslate("Nachtzaal", "Uit") : (subtitleOptions.find(s => s.key === chosenSubtitle) || {}).label || formats.subtitles || qsTranslate("Nachtzaal", "Automatisch")
     function showSubtitles() {
         const pt = streamTable.mapToItem(body, 0, streamTable.height)
@@ -62,7 +66,8 @@ Item {
     function moveAction(index, dx) {
         if (index === 4)
             return 0
-        return actions[Math.max(0, Math.min(actions.length - 1, actions.indexOf(index) + dx))]
+        const navigation = [posterAction].concat(actions)
+        return navigation[Math.max(0, Math.min(navigation.length - 1, navigation.indexOf(index) + dx))]
     }
 
     readonly property var meta: info.facts || ({})
@@ -124,6 +129,7 @@ Item {
                     Rectangle {
                         id: poster
                         objectName: "detailPoster"
+                        readonly property bool selected: page.currentAction === page.posterAction
                         width: parent.width
                         height: Math.round(width * 1.5)
                         radius: 10
@@ -137,11 +143,12 @@ Item {
                             fillMode: Image.PreserveAspectFit
                         }
                         Rectangle {
+                            objectName: "detailPosterFocus"
                             anchors.fill: parent
                             color: "transparent"
                             radius: 10
-                            border.color: page.currentAction === 0 ? "#f5b940" : "#55515a"
-                            border.width: 2
+                            border.color: poster.selected ? "#fff" : "#55515a"
+                            border.width: poster.selected ? 3 : 2
                         }
                         Rectangle {
                             anchors.centerIn: parent
@@ -159,11 +166,11 @@ Item {
                             }
                         }
                         TapHandler {
-                            onTapped: page.pickAction(0)
+                            onTapped: page.pickAction(page.posterAction)
                         }
                         Accessible.role: Accessible.Button
-                        Accessible.name: qsTranslate("Nachtzaal", "Afspelen")
-                        Accessible.onPressAction: page.pickAction(0)
+                        Accessible.name: page.playLabel
+                        Accessible.onPressAction: page.pickAction(page.posterAction)
                     }
                     Rectangle {
                         objectName: "detailWatchedBadge"
@@ -224,6 +231,7 @@ Item {
                         Repeater {
                             model: ["IMDb", "RT critici", "RT publiek", "TMDb"].filter(k => page.ratings[k] !== undefined).concat(Object.keys(page.ratings).filter(k => !["IMDb", "RT critici", "RT publiek", "TMDb"].includes(k)))
                             delegate: ProviderRating {
+                                objectName: "detailRating"
                                 required property string modelData
                                 provider: modelData
                                 score: page.ratings[modelData]
@@ -246,7 +254,7 @@ Item {
                                 readonly property bool mark: modelData === 3
                                 readonly property bool selected: page.currentAction === modelData
                                 objectName: mark ? "markWatchedButton" : primary ? "detailPlayButton" : ""
-                                text: primary ? (page.record.progress > 0 ? qsTranslate("Nachtzaal", "Verder kijken") : qsTranslate("Nachtzaal", "Afspelen")) : mark ? (page.watched ? qsTranslate("Nachtzaal", "Markeren als niet bekeken") : qsTranslate("Nachtzaal", "Markeren als bekeken")) : modelData === 1 ? qsTranslate("Nachtzaal", "Vanaf begin") : qsTranslate("Nachtzaal", "Terug")
+                                text: primary ? page.playLabel : mark ? (page.watched ? qsTranslate("Nachtzaal", "Markeren als niet bekeken") : qsTranslate("Nachtzaal", "Markeren als bekeken")) : modelData === 1 ? qsTranslate("Nachtzaal", "Vanaf begin") : qsTranslate("Nachtzaal", "Terug")
                                 Accessible.name: text
                                 focusPolicy: Qt.NoFocus
                                 hoverEnabled: true
@@ -260,8 +268,8 @@ Item {
                                     antialiasing: true
                                     radius: 7
                                     color: action.primary ? "#ffda19" : action.hovered || action.selected ? "#5b555a" : action.mark ? "transparent" : "#454146"
-                                    border.width: action.selected ? 2 : 0
-                                    border.color: action.primary ? "#b99705" : "#eee"
+                                    border.width: action.selected ? 3 : 0
+                                    border.color: "#fff"
                                 }
                                 contentItem: Item {
                                     Image {

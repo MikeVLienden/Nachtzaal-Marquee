@@ -291,7 +291,8 @@ class NetworkCatalogue:
             stem='',
         ):
             rid = self._id(key, parts)
-            previous = old_rows.get(rid, {})
+            # A bounded or partial scan cannot establish parent completion.
+            previous = old_rows.get(rid, {}) if kind in ('Movie', 'Episode') else {}
             row = dict(
                 id=PREFIX[self.kind] + rid,
                 src=self.kind,
@@ -479,6 +480,8 @@ class NetworkCatalogue:
             ):
                 # Preserve local in-session reporting that occurred during a refresh.
                 for rid in rows.keys() & self._rows.keys():
+                    if rows[rid]['type'] not in ('Movie', 'Episode'):
+                        continue
                     for field in ('played', 'progress', 'ticks'):
                         rows[rid][field] = self._rows[rid].get(field, rows[rid][field])
                 self._rows, self._paths, self._children, self._parents = rows, paths, children, parents

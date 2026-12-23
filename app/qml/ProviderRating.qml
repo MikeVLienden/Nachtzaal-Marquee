@@ -12,13 +12,20 @@ Row {
     readonly property bool community: provider === "Community"
     readonly property bool branded: ["IMDb", "TMDb", "RT critici", "RT publiek", "Critici", "Community"].includes(provider)
 
-    // Percentages (RT, Jellyfin critics, card scores) split at 60%; 0-10 scores at 6.0.
-    readonly property bool above: score.trim().endsWith("%") ? parseInt(score, 10) >= 60 : parseFloat(score) >= 6
+    // Preserve raw provider scores for ranking; convert only for display.
+    readonly property string displayScore: {
+        const raw = score.trim()
+        if (!raw || !["IMDb", "Community"].includes(provider) || raw.endsWith("%"))
+            return raw
+        const value = Number(raw)
+        return Number.isFinite(value) && value >= 0 && value <= 10 ? Math.round(value * 10) + "%" : raw
+    }
+    readonly property bool above: displayScore.endsWith("%") ? parseInt(displayScore, 10) >= 60 : parseFloat(displayScore) >= 6
     property bool compact: false
     spacing: compact ? 4 : 6
     height: compact ? 24 : 30
     Accessible.role: Accessible.StaticText
-    Accessible.name: (jellyfinCritic ? "Jellyfin " + qsTranslate("Nachtzaal", "Critici") : community ? "Jellyfin " + qsTranslate("Nachtzaal", "Publiek") : qsTranslate("Nachtzaal", provider)) + " " + score
+    Accessible.name: (jellyfinCritic ? "Jellyfin " + qsTranslate("Nachtzaal", "Critici") : community ? "Jellyfin " + qsTranslate("Nachtzaal", "Publiek") : qsTranslate("Nachtzaal", provider)) + " " + displayScore
     Rectangle {
         visible: rating.provider === "IMDb"
         width: rating.compact ? 32 : 36
@@ -64,7 +71,7 @@ Row {
     }
     Text {
         textFormat: Text.PlainText
-        text: (rating.branded ? "" : rating.compact && rating.provider === "Rotten Tomatoes (OMDb)" ? "RT (OMDb) " : rating.compact && rating.provider === "Rotten Tomatoes" ? "RT " : qsTranslate("Nachtzaal", rating.provider) + " ") + rating.score
+        text: (rating.branded ? "" : rating.compact && rating.provider === "Rotten Tomatoes (OMDb)" ? "RT (OMDb) " : rating.compact && rating.provider === "Rotten Tomatoes" ? "RT " : qsTranslate("Nachtzaal", rating.provider) + " ") + rating.displayScore
         color: "#faf8fa"
         font.pixelSize: rating.compact ? 14 : 18
         font.bold: true

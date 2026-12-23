@@ -20,12 +20,12 @@
       <translation>Alleen Lokaal</translation>
     </message>
     <message>
-      <source>Vul een gedeelde netwerkmap in, bijvoorbeeld smb://192.168.1.1/Films. Alleen-lezen toegang is voldoende. Laat gebruikersnaam en wachtwoord leeg voor gasttoegang.</source>
-      <translation>Vul een gedeelde netwerkmap in, bijvoorbeeld smb://192.168.1.1/Films. Alleen-lezen toegang is voldoende. Laat gebruikersnaam en wachtwoord leeg voor gasttoegang.</translation>
+      <source>Vul het adres van je SMB-server in, bijvoorbeeld 192.168.1.1/Movies. Voor alleen-lezen shares met gasttoegang zijn geen gebruikersnaam en wachtwoord nodig.</source>
+      <translation>Vul het adres van je SMB-server in, bijvoorbeeld 192.168.1.1/Movies. Voor alleen-lezen shares met gasttoegang zijn geen gebruikersnaam en wachtwoord nodig.</translation>
     </message>
     <message>
-      <source>Vul een NFS-export in, bijvoorbeeld nfs://192.168.1.1/Films. De server bepaalt toegang op basis van zijn exportregels; gebruik een alleen-lezen export.</source>
-      <translation>Vul een NFS-export in, bijvoorbeeld nfs://192.168.1.1/Films. De server bepaalt toegang op basis van zijn exportregels; gebruik een alleen-lezen export.</translation>
+      <source>Vul het adres van je NFS-server in, bijvoorbeeld 192.168.1.1/Movies.</source>
+      <translation>Vul het adres van je NFS-server in, bijvoorbeeld 192.168.1.1/Movies.</translation>
     </message>
     <message>
       <source>Protocolversie</source>
@@ -486,6 +486,10 @@ Deze testbuild draait in WSL. Native Dolby Vision, HDR10+ en audio-passthrough v
     <message>
       <source>Geen bevestiging van Nachtzaal. Het verzoek wordt niet opnieuw verstuurd.</source>
       <translation>Geen bevestiging van Nachtzaal. Het verzoek wordt niet opnieuw verstuurd.</translation>
+    </message>
+    <message>
+      <source>Nachtzaal is nog actief. Het verzoek wordt niet opnieuw verstuurd.</source>
+      <translation>Nachtzaal is nog actief. Het verzoek wordt niet opnieuw verstuurd.</translation>
     </message>
     <message>
       <source>Geen leesbare ondertitels in dit spoor.</source>
@@ -1552,6 +1556,10 @@ Deze testbuild draait in WSL. Native Dolby Vision, HDR10+ en audio-passthrough v
       <translation>Marquee brengt je Plex- en Jellyfin-bibliotheken samen op Nachtzaal.</translation>
     </message>
     <message>
+      <source>Marquee brengt je Plex- en Jellyfin-bibliotheken samen met lokale bibliotheken via SMB/NFS op Nachtzaal.</source>
+      <translation>Marquee brengt je Plex- en Jellyfin-bibliotheken samen met lokale bibliotheken via SMB/NFS op Nachtzaal.</translation>
+    </message>
+    <message>
       <source>Marquee voor Nachtzaal</source>
       <translation>Marquee voor Nachtzaal</translation>
     </message>
@@ -1660,8 +1668,8 @@ Deze testbuild draait in WSL. Native Dolby Vision, HDR10+ en audio-passthrough v
       <translation>Bewaar je instellingen en serverkoppelingen in een versleutelde back-up.</translation>
     </message>
     <message>
-      <source>Software-updates</source>
-      <translation>Software-updates</translation>
+      <source>Software Updates</source>
+      <translation>Software Updates</translation>
     </message>
     <message>
       <source>Bekijk en installeer beschikbare Marquee-versies.</source>
@@ -1732,8 +1740,8 @@ Deze testbuild draait in WSL. Native Dolby Vision, HDR10+ en audio-passthrough v
       <translation>Maakt nachtzaal-backup.nzb op %1 en vervangt een eerdere back-up op die partitie. Kopieer het bestand vóór het flashen naar je pc.</translation>
     </message>
     <message>
-      <source>Zet nachtzaal-backup.nzb op %1. Herstel vervangt je huidige Marquee-instellingen en koppelingen en herstart Marquee.</source>
-      <translation>Zet nachtzaal-backup.nzb op %1. Herstel vervangt je huidige Marquee-instellingen en koppelingen en herstart Marquee.</translation>
+      <source>Zet nachtzaal-backup.nzb op %1. Gebruik alleen een back-up die je vertrouwt. Herstel vervangt je huidige Marquee-instellingen en koppelingen en herstart Marquee.</source>
+      <translation>Zet nachtzaal-backup.nzb op %1. Gebruik alleen een back-up die je vertrouwt. Herstel vervangt je huidige Marquee-instellingen en koppelingen en herstart Marquee.</translation>
     </message>
     <message>
       <source>Herhaal Wachtwoord</source>
@@ -1815,6 +1823,38 @@ Deze testbuild draait in WSL. Native Dolby Vision, HDR10+ en audio-passthrough v
       <source>De configuratiemap kan niet veilig worden geopend.</source>
       <translation>De configuratiemap kan niet veilig worden geopend.</translation>
     </message>
+    <message>
+      <source>Hoofdletters</source>
+      <translation>Hoofdletters</translation>
+    </message>
+    <message>
+      <source>Gereed</source>
+      <translation>Gereed</translation>
+    </message>
+    <message>
+      <source>INVOEREN</source>
+      <translation>INVOEREN</translation>
+    </message>
+    <message>
+      <source>Bewaar je instellingen en serverkoppelingen in een back-up.</source>
+      <translation>Bewaar je instellingen en serverkoppelingen in een back-up.</translation>
+    </message>
+    <message>
+      <source>Maakt nachtzaal-backup.nzb op %1 en vervangt een eerdere back-up op die partitie. De back-up bevat inloggegevens en is niet versleuteld. Kopieer het bestand voor het flashen naar een veilige plek.</source>
+      <translation>Maakt nachtzaal-backup.nzb op %1 en vervangt een eerdere back-up op die partitie. De back-up bevat inloggegevens en is niet versleuteld. Kopieer het bestand voor het flashen naar een veilige plek.</translation>
+    </message>
+    <message>
+      <source>Deze oudere back-up is versleuteld. Vul het oorspronkelijke wachtwoord in.</source>
+      <translation>Deze oudere back-up is versleuteld. Vul het oorspronkelijke wachtwoord in.</translation>
+    </message>
+    <message>
+      <source>Ongeldige of beschadigde back-up.</source>
+      <translation>Ongeldige of beschadigde back-up.</translation>
+    </message>
+    <message>
+      <source>Je films en series op één plek.</source>
+      <translation>Je films en series op één plek.</translation>
+    </message>
   </context>
   <context>
     <name>NachtzaalSettings</name>
@@ -1875,6 +1915,520 @@ Deze testbuild draait in WSL. Native Dolby Vision, HDR10+ en audio-passthrough v
     <message>
       <source>Metadata Scraper Instellingen</source>
       <translation>Metadata Scraper Instellingen</translation>
+    </message>
+    <message>
+      <source>Scraper</source>
+      <translation>Scraper</translation>
+    </message>
+    <message>
+      <source>OMDb API door Brian Fritz (CC BY-NC 4.0, alleen niet-commercieel gebruik).</source>
+      <translation>OMDb API door Brian Fritz (CC BY-NC 4.0, alleen niet-commercieel gebruik).</translation>
+    </message>
+  </context>
+  <context>
+    <name>NachtzaalSubtitles</name>
+    <message>
+      <source>Ondertitels</source>
+      <translation>Ondertitels</translation>
+    </message>
+    <message>
+      <source>Ondertitels Weergeven</source>
+      <translation>Ondertitels Weergeven</translation>
+    </message>
+    <message>
+      <source>Voorkeur Ondertitelspoor</source>
+      <translation>Voorkeur Ondertitelspoor</translation>
+    </message>
+    <message>
+      <source>Engels</source>
+      <translation>Engels</translation>
+    </message>
+    <message>
+      <source>Engels SDH</source>
+      <translation>Engels SDH</translation>
+    </message>
+    <message>
+      <source>Nederlands</source>
+      <translation>Nederlands</translation>
+    </message>
+    <message>
+      <source>Uit</source>
+      <translation>Uit</translation>
+    </message>
+    <message>
+      <source>Aan</source>
+      <translation>Aan</translation>
+    </message>
+    <message>
+      <source>Kies of Hades automatisch ondertitels toont bij het starten van een film of aflevering.</source>
+      <translation>Kies of Hades automatisch ondertitels toont bij het starten van een film of aflevering.</translation>
+    </message>
+    <message>
+      <source>Zet aan om het gekozen ondertitelspoor automatisch te selecteren en weer te geven. Zet uit om ondertitels bij het starten uit te schakelen. Je kunt tijdens het afspelen altijd een ander spoor kiezen.</source>
+      <translation>Zet aan om het gekozen ondertitelspoor automatisch te selecteren en weer te geven. Zet uit om ondertitels bij het starten uit te schakelen. Je kunt tijdens het afspelen altijd een ander spoor kiezen.</translation>
+    </message>
+    <message>
+      <source>SDH bevat ook geluidseffecten en sprekerinformatie. Als Engels of Engels SDH ontbreekt, wordt waar mogelijk het andere Engelse spoor gebruikt. Er wordt geen andere taal gekozen.</source>
+      <translation>SDH bevat ook geluidseffecten en sprekerinformatie. Als Engels of Engels SDH ontbreekt, wordt waar mogelijk het andere Engelse spoor gebruikt. Er wordt geen andere taal gekozen.</translation>
+    </message>
+    <message>
+      <source>Niet ingesteld</source>
+      <translation>Niet ingesteld</translation>
+    </message>
+  </context>
+  <context>
+    <name>NachtzaalSeason</name>
+    <message>
+      <source>Afspelen</source>
+      <translation>Afspelen</translation>
+    </message>
+    <message>
+      <source>Verder kijken</source>
+      <translation>Verder kijken</translation>
+    </message>
+    <message>
+      <source>Cast &amp; crew</source>
+      <translation>Cast &amp; crew</translation>
+    </message>
+    <message>
+      <source>Afleveringen</source>
+      <translation>Afleveringen</translation>
+    </message>
+    <message>
+      <source>Aflevering</source>
+      <translation>Aflevering</translation>
+    </message>
+    <message>
+      <source>Laden...</source>
+      <translation>Laden...</translation>
+    </message>
+    <message>
+      <source>Geen afleveringen beschikbaar</source>
+      <translation>Geen afleveringen beschikbaar</translation>
+    </message>
+  </context>
+  <context>
+    <name>WifiSettings</name>
+    <message>
+      <source>Netwerk</source>
+      <translation>Netwerk</translation>
+    </message>
+    <message>
+      <source>WiFi-instellingen</source>
+      <translation>WiFi-instellingen</translation>
+    </message>
+    <message>
+      <source>Verbinden…</source>
+      <translation>Verbinden…</translation>
+    </message>
+    <message>
+      <source>Verbinding verbreken…</source>
+      <translation>Verbinding verbreken…</translation>
+    </message>
+    <message>
+      <source>Scan voltooid. Vernieuw om de netwerken te controleren.</source>
+      <translation>Scan voltooid. Vernieuw om de netwerken te controleren.</translation>
+    </message>
+    <message>
+      <source>Netwerkwijziging geaccepteerd. Vernieuw om de verbinding te controleren.</source>
+      <translation>Netwerkwijziging geaccepteerd. Vernieuw om de verbinding te controleren.</translation>
+    </message>
+    <message>
+      <source>Laatst bekende status</source>
+      <translation>Laatst bekende status</translation>
+    </message>
+    <message>
+      <source>Terug</source>
+      <translation>Terug</translation>
+    </message>
+    <message>
+      <source>Draadloze netwerken beheren</source>
+      <translation>Draadloze netwerken beheren</translation>
+    </message>
+    <message>
+      <source>Netwerken bekijken</source>
+      <translation>Netwerken bekijken</translation>
+    </message>
+    <message>
+      <source>WiFi niet beschikbaar</source>
+      <translation>WiFi niet beschikbaar</translation>
+    </message>
+    <message>
+      <source>Time-out</source>
+      <translation>Time-out</translation>
+    </message>
+    <message>
+      <source>Controleer het wachtwoord</source>
+      <translation>Controleer het wachtwoord</translation>
+    </message>
+    <message>
+      <source>Niet ondersteund</source>
+      <translation>Niet ondersteund</translation>
+    </message>
+    <message>
+      <source>Actie mislukt</source>
+      <translation>Actie mislukt</translation>
+    </message>
+    <message>
+      <source>Netwerkdienst bezig</source>
+      <translation>Netwerkdienst bezig</translation>
+    </message>
+    <message>
+      <source>Ongeldige invoer</source>
+      <translation>Ongeldige invoer</translation>
+    </message>
+    <message>
+      <source>Verborgen netwerk</source>
+      <translation>Verborgen netwerk</translation>
+    </message>
+    <message>
+      <source>Vernieuwen</source>
+      <translation>Vernieuwen</translation>
+    </message>
+    <message>
+      <source>Verbinden</source>
+      <translation>Verbinden</translation>
+    </message>
+    <message>
+      <source>Verbinding verbreken</source>
+      <translation>Verbinding verbreken</translation>
+    </message>
+    <message>
+      <source>Netwerk vergeten</source>
+      <translation>Netwerk vergeten</translation>
+    </message>
+    <message>
+      <source>Annuleren</source>
+      <translation>Annuleren</translation>
+    </message>
+    <message>
+      <source>Open</source>
+      <translation>Open</translation>
+    </message>
+    <message>
+      <source>Verbonden</source>
+      <translation>Verbonden</translation>
+    </message>
+    <message>
+      <source>Niet verbonden</source>
+      <translation>Niet verbonden</translation>
+    </message>
+    <message>
+      <source>Opgeslagen</source>
+      <translation>Opgeslagen</translation>
+    </message>
+    <message>
+      <source>Wachtwoord</source>
+      <translation>Wachtwoord</translation>
+    </message>
+    <message>
+      <source>Bezig…</source>
+      <translation>Bezig…</translation>
+    </message>
+    <message>
+      <source>Geen netwerken gevonden</source>
+      <translation>Geen netwerken gevonden</translation>
+    </message>
+  </context>
+  <context>
+    <name>NachtzaalTime</name>
+    <message>
+      <source>Niet beschikbaar</source>
+      <translation>Niet beschikbaar</translation>
+    </message>
+    <message>
+      <source>Status onbekend</source>
+      <translation>Status onbekend</translation>
+    </message>
+    <message>
+      <source>Gesynchroniseerd</source>
+      <translation>Gesynchroniseerd</translation>
+    </message>
+    <message>
+      <source>Nog niet gesynchroniseerd</source>
+      <translation>Nog niet gesynchroniseerd</translation>
+    </message>
+    <message>
+      <source>Tijdservice niet beschikbaar.</source>
+      <translation>Tijdservice niet beschikbaar.</translation>
+    </message>
+    <message>
+      <source>Ongeldige tijdzone.</source>
+      <translation>Ongeldige tijdzone.</translation>
+    </message>
+    <message>
+      <source>Tijdinstellingen niet opgeslagen of niet beschikbaar.</source>
+      <translation>Tijdinstellingen niet opgeslagen of niet beschikbaar.</translation>
+    </message>
+    <message>
+      <source>Overige</source>
+      <translation>Overige</translation>
+    </message>
+    <message>
+      <source>Kies een regio</source>
+      <translation>Kies een regio</translation>
+    </message>
+    <message>
+      <source>Datum &amp; Tijd</source>
+      <translation>Datum &amp; Tijd</translation>
+    </message>
+    <message>
+      <source>De klok synchroniseert automatisch. Kies je lokale tijdzone.</source>
+      <translation>De klok synchroniseert automatisch. Kies je lokale tijdzone.</translation>
+    </message>
+    <message>
+      <source>Lokale Tijd</source>
+      <translation>Lokale Tijd</translation>
+    </message>
+    <message>
+      <source>Bezig...</source>
+      <translation>Bezig...</translation>
+    </message>
+    <message>
+      <source>Tijdzone</source>
+      <translation>Tijdzone</translation>
+    </message>
+    <message>
+      <source>Automatische Tijdsynchronisatie</source>
+      <translation>Automatische Tijdsynchronisatie</translation>
+    </message>
+    <message>
+      <source>Kies een tijdzone</source>
+      <translation>Kies een tijdzone</translation>
+    </message>
+    <message>
+      <source>Automatische tijdsynchronisatie via NTP blijft ingeschakeld. Vernieuwen vraagt alleen de actuele status op.</source>
+      <translation>Automatische tijdsynchronisatie via NTP blijft ingeschakeld. Vernieuwen vraagt alleen de actuele status op.</translation>
+    </message>
+    <message>
+      <source>Status: %1</source>
+      <translation>Status: %1</translation>
+    </message>
+    <message>
+      <source>Lokale Tijd: %1</source>
+      <translation>Lokale Tijd: %1</translation>
+    </message>
+    <message>
+      <source>Tijdzone: %1</source>
+      <translation>Tijdzone: %1</translation>
+    </message>
+    <message>
+      <source>Vernieuwen</source>
+      <translation>Vernieuwen</translation>
+    </message>
+    <message>
+      <source>Terug</source>
+      <translation>Terug</translation>
+    </message>
+  </context>
+  <context>
+    <name>NachtzaalNetworkDiscovery</name>
+    <message>
+      <source>SMB-shares</source>
+      <translation>SMB-shares</translation>
+    </message>
+    <message>
+      <source>Gedeelde mappen zoeken…</source>
+      <translation>Gedeelde mappen zoeken…</translation>
+    </message>
+    <message>
+      <source>Geen gedeelde mappen gevonden.</source>
+      <translation>Geen gedeelde mappen gevonden.</translation>
+    </message>
+    <message>
+      <source>Kies een gedeelde map. Selecteer daarna Verbinden om de koppeling te maken.</source>
+      <translation>Kies een gedeelde map. Selecteer daarna Verbinden om de koppeling te maken.</translation>
+    </message>
+    <message>
+      <source>Zoek SMB Shares</source>
+      <translation>Zoek SMB Shares</translation>
+    </message>
+    <message>
+      <source>SMB-servers zoeken op het lokale netwerk…</source>
+      <translation>SMB-servers zoeken op het lokale netwerk…</translation>
+    </message>
+    <message>
+      <source>Gebruik ingevulde server</source>
+      <translation>Gebruik ingevulde server</translation>
+    </message>
+    <message>
+      <source>Geen SMB-servers gevonden. Vul het serveradres handmatig in.</source>
+      <translation>Geen SMB-servers gevonden. Vul het serveradres handmatig in.</translation>
+    </message>
+    <message>
+      <source>Geen SMB-servers gevonden. Je kunt de ingevulde server gebruiken.</source>
+      <translation>Geen SMB-servers gevonden. Je kunt de ingevulde server gebruiken.</translation>
+    </message>
+    <message>
+      <source>Kies een server om de gedeelde mappen te zoeken.</source>
+      <translation>Kies een server om de gedeelde mappen te zoeken.</translation>
+    </message>
+    <message>
+      <source>De inloggegevens van de ingevulde server worden niet voor deze server gebruikt.</source>
+      <translation>De inloggegevens van de ingevulde server worden niet voor deze server gebruikt.</translation>
+    </message>
+    <message>
+      <source>Ga terug en vul indien nodig de gebruikersnaam en het wachtwoord in.</source>
+      <translation>Ga terug en vul indien nodig de gebruikersnaam en het wachtwoord in.</translation>
+    </message>
+    <message>
+      <source>Zoek naar SMB-shares op het netwerk of gebruik het ingevulde serveradres.</source>
+      <translation>Zoek naar SMB-shares op het netwerk of gebruik het ingevulde serveradres.</translation>
+    </message>
+  </context>
+  <context>
+    <name>NetworkConfiguration</name>
+    <message>
+      <source>Vernieuwen</source>
+      <translation>Vernieuwen</translation>
+    </message>
+    <message>
+      <source>Terug</source>
+      <translation>Terug</translation>
+    </message>
+    <message>
+      <source>IPv4-configuratie</source>
+      <translation>IPv4-configuratie</translation>
+    </message>
+    <message>
+      <source>IPv6-configuratie</source>
+      <translation>IPv6-configuratie</translation>
+    </message>
+    <message>
+      <source>DNS-configuratie</source>
+      <translation>DNS-configuratie</translation>
+    </message>
+    <message>
+      <source>Toepassen</source>
+      <translation>Toepassen</translation>
+    </message>
+    <message>
+      <source>Wijzigingen toepassen</source>
+      <translation>Wijzigingen toepassen</translation>
+    </message>
+    <message>
+      <source>Annuleren</source>
+      <translation>Annuleren</translation>
+    </message>
+    <message>
+      <source>Handmatig</source>
+      <translation>Handmatig</translation>
+    </message>
+    <message>
+      <source>Uit</source>
+      <translation>Uit</translation>
+    </message>
+    <message>
+      <source>Automatisch</source>
+      <translation>Automatisch</translation>
+    </message>
+    <message>
+      <source>Verbonden</source>
+      <translation>Verbonden</translation>
+    </message>
+    <message>
+      <source>Niet verbonden</source>
+      <translation>Niet verbonden</translation>
+    </message>
+    <message>
+      <source>Niet ingesteld</source>
+      <translation>Niet ingesteld</translation>
+    </message>
+    <message>
+      <source>Netwerkdienst niet beschikbaar</source>
+      <translation>Netwerkdienst niet beschikbaar</translation>
+    </message>
+    <message>
+      <source>Ongeldige invoer. Controleer IP-adressen, prefixlengte, gateway en DNS.</source>
+      <translation>Ongeldige invoer. Controleer IP-adressen, prefixlengte, gateway en DNS.</translation>
+    </message>
+    <message>
+      <source>Netwerkwijziging mogelijk deels uitgevoerd. Vernieuw om de huidige configuratie te controleren.</source>
+      <translation>Netwerkwijziging mogelijk deels uitgevoerd. Vernieuw om de huidige configuratie te controleren.</translation>
+    </message>
+    <message>
+      <source>Wijziging geaccepteerd. Vernieuw om de verbinding te controleren.</source>
+      <translation>Wijziging geaccepteerd. Vernieuw om de verbinding te controleren.</translation>
+    </message>
+    <message>
+      <source>Netwerkactie mislukt. Instellingen zijn niet bevestigd.</source>
+      <translation>Netwerkactie mislukt. Instellingen zijn niet bevestigd.</translation>
+    </message>
+    <message>
+      <source>Netwerkconfiguratie opgeslagen.</source>
+      <translation>Netwerkconfiguratie opgeslagen.</translation>
+    </message>
+    <message>
+      <source>IPv4-adres</source>
+      <translation>IPv4-adres</translation>
+    </message>
+    <message>
+      <source>IPv4-subnetprefix (1-32)</source>
+      <translation>IPv4-subnetprefix (1-32)</translation>
+    </message>
+    <message>
+      <source>IPv4-gateway</source>
+      <translation>IPv4-gateway</translation>
+    </message>
+    <message>
+      <source>IPv6-adres</source>
+      <translation>IPv6-adres</translation>
+    </message>
+    <message>
+      <source>IPv6-subnetprefix (1-128)</source>
+      <translation>IPv6-subnetprefix (1-128)</translation>
+    </message>
+    <message>
+      <source>IPv6-gateway</source>
+      <translation>IPv6-gateway</translation>
+    </message>
+    <message>
+      <source>DNS-servers (maximaal 4, gescheiden door komma's)</source>
+      <translation>DNS-servers (maximaal 4, gescheiden door komma's)</translation>
+    </message>
+    <message>
+      <source>Netwerkconfiguratie</source>
+      <translation>Netwerkconfiguratie</translation>
+    </message>
+    <message>
+      <source>Kies automatisch of handmatig. Wijzigingen gelden pas na bevestiging.</source>
+      <translation>Kies automatisch of handmatig. Wijzigingen gelden pas na bevestiging.</translation>
+    </message>
+    <message>
+      <source>Selecteer een Ethernet- of WiFi-verbinding.</source>
+      <translation>Selecteer een Ethernet- of WiFi-verbinding.</translation>
+    </message>
+    <message>
+      <source>Bezig...</source>
+      <translation>Bezig...</translation>
+    </message>
+    <message>
+      <source>Let op: de netwerkverbinding kan wegvallen. Wil je deze wijzigingen toepassen?</source>
+      <translation>Let op: de netwerkverbinding kan wegvallen. Wil je deze wijzigingen toepassen?</translation>
+    </message>
+    <message>
+      <source>Geen netwerkverbindingen gevonden</source>
+      <translation>Geen netwerkverbindingen gevonden</translation>
+    </message>
+    <message>
+      <source>IPv4, IPv6 en DNS</source>
+      <translation>IPv4, IPv6 en DNS</translation>
+    </message>
+    <message>
+      <source>Ethernet en draadloze netwerken beheren</source>
+      <translation>Ethernet en draadloze netwerken beheren</translation>
+    </message>
+    <message>
+      <source>Netwerkconfiguratie ophalen mislukt. Vernieuw voordat je wijzigingen aanbrengt.</source>
+      <translation>Netwerkconfiguratie ophalen mislukt. Vernieuw voordat je wijzigingen aanbrengt.</translation>
+    </message>
+    <message>
+      <source>Meer dan vier DNS-servers ingesteld. Wijzigen is geblokkeerd om de bestaande configuratie te behouden.</source>
+      <translation>Meer dan vier DNS-servers ingesteld. Wijzigen is geblokkeerd om de bestaande configuratie te behouden.</translation>
+    </message>
+    <message>
+      <source>Deze netwerkconfiguratie wordt niet ondersteund voor wijzigingen. Bestaande instellingen blijven behouden.</source>
+      <translation>Deze netwerkconfiguratie wordt niet ondersteund voor wijzigingen. Bestaande instellingen blijven behouden.</translation>
     </message>
   </context>
 </TS>

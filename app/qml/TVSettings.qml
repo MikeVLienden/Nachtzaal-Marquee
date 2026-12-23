@@ -8,7 +8,7 @@ Item {
     required property int rowIndex
     required property string focusZone
     function menuCase(value) {
-        return value.replace(/(^|[\s\/-])([a-z])/g, (_, boundary, letter) => boundary + letter.toUpperCase())
+        return value.replace(/(^|[\s\/-])([a-z])/g, (_, boundary, letter) => boundary + letter.toUpperCase()).replace(/\bBack-Up\b/g, "Back-up")
     }
     signal pickSection(int at)
     signal pickAction(int at)
@@ -65,6 +65,9 @@ Item {
                         ink: cat.chosen ? "#141519" : "#cbccd1"
                     }
                     Text {
+                        objectName: "settingsSidebarTitle-" + cat.index
+                        width: cat.width - 23 - 26 - 16 - 48
+                        elide: Text.ElideRight
                         text: screen.menuCase(cat.modelData.title)
                         color: cat.chosen ? "#141519" : "#ecedef"
                         font.pixelSize: 24
@@ -151,6 +154,7 @@ Item {
                 positionViewAtIndex(currentIndex, ListView.Contain)
             delegate: Rectangle {
                 id: opt
+                objectName: "settingsAction-" + modelData[0]
                 required property var modelData
                 required property int index
                 width: options.width

@@ -36,6 +36,7 @@ Ratings labelled Rotten Tomatoes (OMDb) carry no claim about audience vs critic
 and do not affect audience ranking. No provider API requests occur without the
 user's explicit key. Credentials and scraper key are stored in the user's
 mode-0600 configuration, not exposed to the UI after login, and intentionally
-included in the existing authenticated encrypted configuration backup so server
-connections can be restored. Raw password, URI or path are never logged by the
+included in configuration backups so server connections can be restored.
+Beta8 backups are encrypted; see [the next beta backup changes](next-beta-backup.md)
+for the passwordless format, which must be kept private. Raw password, URI or path are never logged by the
 app; beta telemetry includes only the provider, operation, result and timing.

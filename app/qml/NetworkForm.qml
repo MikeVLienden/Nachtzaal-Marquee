@@ -1,11 +1,12 @@
 import QtQuick
-import QtQuick.Controls
 
 Column {
     id: form
     required property string kind
     required property bool busy
     required property bool linked
+    property var keyboard: null
+    property bool discoveryAvailable: false
     property string protocol: "auto"
     readonly property var protocolValues: kind === "smb" ? ["auto", "smb2", "smb3"] : ["auto", "3", "4"]
     readonly property var protocolLabels: [qsTranslate("NachtzaalSettings", "Automatisch")].concat(kind === "smb" ? ["SMB2", "SMB3"] : ["NFSv3", "NFSv4"])
@@ -13,8 +14,17 @@ Column {
     signal cancelled
     signal unlinkRequested
     signal chooseProtocol
+    readonly property string enteredAddress: address.text.trim()
+    readonly property bool hasCredentials: !!username.text || !!secret.text
+    signal discoveryRequested
+    signal scanRequested(string address, string user, string password, string protocol)
+    signal scanInputsChanged
+    onProtocolChanged: scanInputsChanged()
+
     function open(saved) {
-        address.text = saved.url || ""
+        const value = String(saved.url || "")
+        const prefix = kind + "://"
+        address.text = value.toLowerCase().startsWith(prefix) ? value.slice(prefix.length) : value
         username.text = saved.user || ""
         secret.text = ""
         protocol = saved.protocol || "auto"
@@ -23,18 +33,40 @@ Column {
     function clearSecret() {
         secret.text = ""
     }
+    function clearCredentials() {
+        username.text = ""
+        clearSecret()
+    }
     function protocolFocus() {
         protocolButton.forceActiveFocus()
     }
+    function scanFocus() {
+        if (scan.visible && scan.enabled)
+            scan.forceActiveFocus()
+        else
+            address.forceActiveFocus()
+    }
+    function requestShares(selectedAddress, useCredentials) {
+        // Browsing another server does not mutate the form. Only credentials
+        // belonging to the explicitly selected host may be sent.
+        scanRequested(selectedAddress, useCredentials ? username.text : "", useCredentials ? secret.text : "", protocol)
+    }
+    function fillShare(value) {
+        address.text = value
+        go.forceActiveFocus()
+    }
     function submit() {
         if (!busy) {
-            submitted(address.text, kind === "smb" ? username.text : "", kind === "smb" ? secret.text : "", protocol)
+            const entered = address.text.trim()
+            const url = entered && !/^[a-z][a-z0-9+.-]*:\/\//i.test(entered) ? kind + "://" + entered : entered
+            submitted(url, kind === "smb" ? username.text : "", kind === "smb" ? secret.text : "", protocol)
             clearSecret()
         }
     }
 
     spacing: 15
-    component Field: TextField {
+    component Field: TVEditField {
+        keyboard: form.keyboard
         width: form.width
         height: 60
         font.pixelSize: 24
@@ -60,19 +92,21 @@ Column {
         width: parent.width
         wrapMode: Text.WordWrap
         textFormat: Text.PlainText
-        text: form.kind === "smb" ? qsTranslate("Nachtzaal", "Vul een gedeelde netwerkmap in, bijvoorbeeld smb://192.168.1.1/Films. Alleen-lezen toegang is voldoende. Laat gebruikersnaam en wachtwoord leeg voor gasttoegang.") : qsTranslate("Nachtzaal", "Vul een NFS-export in, bijvoorbeeld nfs://192.168.1.1/Films. De server bepaalt toegang op basis van zijn exportregels; gebruik een alleen-lezen export.")
+        text: form.kind === "smb" ? qsTranslate("Nachtzaal", "Vul het adres van je SMB-server in, bijvoorbeeld 192.168.1.1/Movies. Voor alleen-lezen shares met gasttoegang zijn geen gebruikersnaam en wachtwoord nodig.") + (form.discoveryAvailable ? " " + qsTranslate("NachtzaalNetworkDiscovery", "Zoek naar SMB-shares op het netwerk of gebruik het ingevulde serveradres.") : "") : qsTranslate("Nachtzaal", "Vul het adres van je NFS-server in, bijvoorbeeld 192.168.1.1/Movies.")
         color: "#bfc2c9"
         font.pixelSize: 22
     }
     Field {
         id: address
+        onTextChanged: form.scanInputsChanged()
         objectName: "networkAddress"
-        placeholderText: form.kind === "smb" ? "smb://server/share" : "nfs://server/export"
+        placeholderText: "192.168.1.1/Movies"
         onAccepted: (form.kind === "smb" ? username : protocolButton).forceActiveFocus()
         KeyNavigation.down: form.kind === "smb" ? username : protocolButton
     }
     Field {
         id: username
+        onTextChanged: form.scanInputsChanged()
         objectName: "networkUser"
         visible: form.kind === "smb"
         placeholderText: qsTranslate("Nachtzaal", "Gebruikersnaam")
@@ -82,6 +116,7 @@ Column {
     }
     Field {
         id: secret
+        onTextChanged: form.scanInputsChanged()
         objectName: "networkPassword"
         visible: form.kind === "smb"
         echoMode: TextInput.Password
@@ -90,26 +125,45 @@ Column {
         KeyNavigation.down: protocolButton
         KeyNavigation.up: username
     }
-    Chip {
-        id: protocolButton
-        objectName: "networkProtocolButton"
-        text: qsTranslate("Nachtzaal", "Protocolversie") + ": " + form.protocolLabels[Math.max(0, form.protocolValues.indexOf(form.protocol))] + " ▾"
-        enabled: !form.busy
-        KeyNavigation.up: form.kind === "smb" ? secret : address
-        KeyNavigation.down: go
-        Keys.onReturnPressed: clicked()
-        Keys.onEnterPressed: clicked()
-        Keys.onSelectPressed: clicked()
-        onClicked: form.chooseProtocol()
+    Row {
+        spacing: 12
+        Chip {
+            id: protocolButton
+            objectName: "networkProtocolButton"
+            text: qsTranslate("Nachtzaal", "Protocolversie") + ": " + form.protocolLabels[Math.max(0, form.protocolValues.indexOf(form.protocol))] + " ▾"
+            enabled: !form.busy
+            KeyNavigation.up: form.kind === "smb" ? secret : address
+            KeyNavigation.down: go
+            KeyNavigation.right: scan.visible && scan.enabled ? scan : null
+            Keys.onReturnPressed: clicked()
+            Keys.onEnterPressed: clicked()
+            Keys.onSelectPressed: clicked()
+            onClicked: form.chooseProtocol()
+        }
+        Chip {
+            id: scan
+            objectName: "networkFindShares"
+            visible: form.kind === "smb" && form.discoveryAvailable
+            enabled: !form.busy
+            text: qsTranslate("NachtzaalNetworkDiscovery", "Zoek SMB Shares")
+            KeyNavigation.left: protocolButton
+            KeyNavigation.up: secret
+            KeyNavigation.down: go
+            Keys.onReturnPressed: clicked()
+            Keys.onEnterPressed: clicked()
+            Keys.onSelectPressed: clicked()
+            onClicked: form.discoveryRequested()
+        }
     }
     Row {
         spacing: 12
         Chip {
             id: go
             objectName: "networkLogin"
-            text: qsTranslate("Nachtzaal", "Inloggen")
+            text: qsTranslate("Nachtzaal", "Verbinden")
             enabled: !form.busy
             KeyNavigation.right: back
+            KeyNavigation.down: unlink.visible && unlink.enabled ? unlink : null
             KeyNavigation.up: protocolButton
             Keys.onReturnPressed: clicked()
             Keys.onEnterPressed: clicked()
@@ -121,7 +175,7 @@ Column {
             objectName: "networkBack"
             text: qsTranslate("Nachtzaal", "Terug")
             KeyNavigation.left: go
-            KeyNavigation.down: unlink.visible ? unlink : null
+            KeyNavigation.down: unlink.visible && unlink.enabled ? unlink : null
             KeyNavigation.up: protocolButton
             Keys.onReturnPressed: clicked()
             Keys.onEnterPressed: clicked()

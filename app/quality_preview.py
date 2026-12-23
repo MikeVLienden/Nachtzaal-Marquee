@@ -5,8 +5,8 @@ import threading
 import time
 from collections import OrderedDict
 
-from .core import quoteid
-from .plex import plex_ratings
+from .core import jellyfin_played, quoteid
+from .plex import plex_complete, plex_ratings
 from .cast_portrait import cast_cdn_url
 from .subtitle_choice import choices as subtitle_choices
 from .quality import identity, matches, same_video, media_video, number, truth
@@ -350,6 +350,10 @@ def detail_facts(provider, item):
             if plex and isinstance(r.get('extendedDisplayTitle'), str) and r['extendedDisplayTitle'].strip():
                 field = {'Video': 'video', 'Audio': 'audio', 'Subtitle': 'subtitles'}[kind]
                 fmt[field] = clean(r['extendedDisplayTitle'], 110)
+    if plex:
+        watched = plex_complete(item) if item.get('type') in ('show', 'season') else bool(number(item.get('viewCount')))
+    else:
+        watched = jellyfin_played(item)
     reviews = []
     if plex:
         for r in entries('Review')[:6]:
@@ -365,7 +369,7 @@ def detail_facts(provider, item):
         streams=fmt,
         reviews=reviews,
         subtitleChoices=subtitle_options,
-        watched=bool(number(item.get('viewCount'))) if plex else bool((item.get('UserData') or {}).get('Played')),
+        watched=watched,
     )
 
 

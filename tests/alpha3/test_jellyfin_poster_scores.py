@@ -104,7 +104,13 @@ with tempfile.TemporaryDirectory() as work:
     # A Jellyfin title with only one score shows just that score.
     assert [p[0] for p in pills({'Community': '6.0'})] == ['Community']
     assert not pills({})
-    assert not pills(jellyfin, kind='Series')
+    assert not pills(jellyfin, kind='Series')  # no unverified branding
+    show = pills({'TMDb': '81%', 'IMDb': '7.6', 'RT critici': '91%', 'Community': '8.0'}, kind='Series')
+    assert summary(show) == [('TMDb', '81%', ''), ('IMDb', '76%', '')], show
+    assert summary(pills({'IMDb': '7.6'}, kind='Series')) == [('IMDb', '76%', '')]
+    assert summary(pills({'TMDb': '81%'}, kind='Series')) == [('TMDb', '81%', '')]
+    assert summary(pills({'IMDb': '76%'}, kind='Series')) == [('IMDb', '76%', '')]
+    assert not pills({'IMDb': '7.6'}, kind='Episode')
 
     assert not errors, errors
     print('PASS: Plex cards put RT before IMDb; Jellyfin cards stack critics (Jellyfin mark) over audience (popcorn).')

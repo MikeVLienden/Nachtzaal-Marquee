@@ -10,6 +10,7 @@ FocusScope {
     property int selected: -1
     property int cursor: 0
     property string description: ""
+    property bool forwardHome: false
     signal picked(int at)
     signal dismissed
     function open(title, rows, current) {
@@ -32,6 +33,10 @@ FocusScope {
         picked(cursor)
     }
     Keys.onPressed: e => {
+        if (forwardHome && [Qt.Key_Home, Qt.Key_HomePage].includes(e.key)) {
+            e.accepted = false
+            return
+        }
         if (e.key === Qt.Key_Up || e.key === Qt.Key_Down) {
             cursor = Math.max(0, Math.min(options.length - 1, cursor + (e.key === Qt.Key_Up ? -1 : 1)))
             list.positionViewAtIndex(cursor, ListView.Contain)
@@ -102,6 +107,7 @@ FocusScope {
             spacing: 6
             delegate: Rectangle {
                 id: r
+                objectName: "choiceRow" + index
                 required property string modelData
                 required property int index
                 width: list.width

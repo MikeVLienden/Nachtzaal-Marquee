@@ -1,4 +1,4 @@
-"""Portable password-protected backup of Marquee's user settings on Nachtzaal."""
+"""Portable passwordless backup (with legacy encrypted restore) of Marquee's user settings on Nachtzaal."""
 
 import ctypes
 import fcntl
@@ -19,11 +19,18 @@ from .i18n import UserMessage
 PROFILE = ('preferences.json', 'plex.json', 'session.json', 'hdmi-audio.json')
 NAME = 'nachtzaal-backup.nzb'
 MAGIC = b'Nachtzaal configuration v1\n'
+PLAIN_MAGIC = b'Nachtzaal configuration v2\n'
 LIMIT = 512 * 1024
 ROUNDS = 600_000
 LOCATION = Path('/run/nachtzaal-backups')
 LABEL_FILE = Path('/run/nachtzaal-backup-label')
 BAD = 'Verkeerd wachtwoord of ongeldige back-up.'
+INVALID = 'Ongeldige of beschadigde back-up.'
+
+
+class LegacyPasswordRequired(UserMessage):
+    def __init__(self):
+        super().__init__('Deze oudere back-up is versleuteld. Vul het oorspronkelijke wachtwoord in.')
 
 
 def password_bytes(password):
@@ -64,27 +71,51 @@ def authenticate(payload, password, salt):
     return hmac.digest(key, payload, 'sha256')
 
 
-def encode(settings, password):
-    secret = password_bytes(password)
+def encode(settings, password=''):
+    # Only callers explicitly requesting the old format use password encryption.
+    # A v2 checksum detects accidental corruption, not deliberate manipulation.
     body = json.dumps(settings, allow_nan=False).encode()
     if len(body) > LIMIT - 1024:
         raise UserMessage('De configuratie is te groot voor een back-up.')
+    if not password:
+        if all(value is None for value in settings.values()):
+            raise UserMessage(INVALID)
+        payload = PLAIN_MAGIC + body
+        return payload + hashlib.sha256(payload).digest()
+    secret = password_bytes(password)
     salt = secrets.token_bytes(32)
     payload = MAGIC + salt + crypt(body, secret)
     return payload + authenticate(payload, secret, salt)
 
 
-def decode(blob, password):
-    secret = password_bytes(password)
+def decode(blob, password=''):
+    legacy = blob.startswith(MAGIC)
     try:
-        if not blob.startswith(MAGIC) or not len(MAGIC) + 32 + 32 + 32 <= len(blob) <= LIMIT:
-            raise ValueError
-        payload, tag = blob[:-32], blob[-32:]
-        offset = len(MAGIC)
-        if not hmac.compare_digest(authenticate(payload, secret, payload[offset : offset + 32]), tag):
-            raise ValueError
-        values = json.loads(crypt(payload[offset + 32 :], secret, decrypt=True))
+        if legacy:
+            if not len(MAGIC) + 32 + 32 + 32 <= len(blob) <= LIMIT:
+                raise ValueError
+            if not password:
+                raise LegacyPasswordRequired()
+            secret = password_bytes(password)
+            payload, tag = blob[:-32], blob[-32:]
+            offset = len(MAGIC)
+            if not hmac.compare_digest(authenticate(payload, secret, payload[offset : offset + 32]), tag):
+                raise ValueError
+            body = crypt(payload[offset + 32 :], secret, decrypt=True)
+        else:
+            if not blob.startswith(PLAIN_MAGIC) or not len(PLAIN_MAGIC) + 32 < len(blob) <= LIMIT:
+                raise ValueError
+            if password:
+                # The file changed between legacy-format detection and retry.
+                raise ValueError
+            payload, digest = blob[:-32], blob[-32:]
+            if not hmac.compare_digest(hashlib.sha256(payload).digest(), digest):
+                raise ValueError
+            body = payload[len(PLAIN_MAGIC) :]
+        values = json.loads(body)
         if not isinstance(values, dict) or set(values) != set(PROFILE):
+            raise ValueError
+        if not legacy and all(value is None for value in values.values()):
             raise ValueError
         for key, value in values.items():
             if value is not None and not isinstance(value, dict):
@@ -92,8 +123,10 @@ def decode(blob, password):
             if key in ('plex.json', 'session.json') and value:
                 account_session(value, 'plex' if key == 'plex.json' else 'jellyfin')
         return values
+    except LegacyPasswordRequired:
+        raise
     except (ValueError, TypeError, RecursionError, AttributeError, subprocess.SubprocessError, UserMessage):
-        raise UserMessage(BAD) from None
+        raise UserMessage(BAD if legacy else INVALID) from None
 
 
 def partition_name():
@@ -125,7 +158,7 @@ def snapshot(profile):
     return result
 
 
-def export(profile, password, *, output=None):
+def export(profile, password='', *, output=None):
     output = output or fat32()
     blob = encode(snapshot(profile), password)
     with tempfile.NamedTemporaryFile(dir=output.parent, delete=False, prefix='.nz-backup-') as file:
@@ -140,7 +173,7 @@ def export(profile, password, *, output=None):
             tmp.unlink(missing_ok=True)
 
 
-def read(password, *, source=None):
+def read(password='', *, source=None):
     source = source or fat32()
     try:
         with source.open('rb') as file:

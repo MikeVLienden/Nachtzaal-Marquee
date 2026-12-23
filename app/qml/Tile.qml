@@ -14,15 +14,6 @@ Item {
         const s = c.posterScores[provider]
         return s !== undefined && s !== null && String(s).trim() !== ""
     }
-    // Cards show every score as a percentage: IMDb and Jellyfin's audience score are 0-10 (4.9 -> 49%).
-    function cardScore(provider) {
-        const raw = String(c.posterScores[provider] ?? "").trim()
-        if (!["IMDb", "Community"].includes(provider) || raw.endsWith("%"))
-            return raw
-        const value = Number(raw)
-        return Number.isFinite(value) && value >= 0 && value <= 10 ? Math.round(value * 10) + "%" : raw
-    }
-
     readonly property string resumePoster: c.seriesFirst && c.dataRow.type === "Episode" ? (c.dataRow.seriesPoster || "") : ""
     property bool episodeArtFallback: false
     onResumePosterChanged: episodeArtFallback = false
@@ -127,7 +118,7 @@ Item {
             Row {
                 id: posterRatings
                 objectName: "posterRatings"
-                visible: imdb.visible || tomatoes.visible || popcorn.visible || jellyfinScore.visible || jellyfinCritics.visible || omdbTomatoes.visible || localTomatoes.visible || localTvdb.visible
+                visible: imdb.active || tomatoes.active || popcorn.active || jellyfinScore.active || jellyfinCritics.active || omdbTomatoes.active || localTomatoes.active || localTvdb.active || seriesTmdb.active || seriesImdb.active
                 // Jellyfin scores fill in only for titles without any Plex score, so a card never mixes sources.
                 readonly property bool plexScored: ["IMDb", "RT critici", "RT publiek"].some(k => c.hasScore(k))
                 x: 8
@@ -138,7 +129,7 @@ Item {
                 scale: Math.min(0.7, availableWidth / Math.max(1, implicitWidth))
                 // Rotten Tomatoes first (critics above audience), IMDb in the second column.
                 Column {
-                    visible: tomatoes.visible || popcorn.visible || omdbTomatoes.visible || localTomatoes.visible
+                    visible: tomatoes.active || popcorn.active || omdbTomatoes.active || localTomatoes.active
                     spacing: 3
                     ScorePill {
                         id: tomatoes
@@ -159,7 +150,7 @@ Item {
                 }
                 Column {
                     spacing: 3
-                    visible: imdb.visible || localTvdb.visible
+                    visible: imdb.active || localTvdb.active
                     ScorePill {
                         id: imdb
                         provider: "IMDb"
@@ -169,9 +160,20 @@ Item {
                         provider: "TVDb"
                     }
                 }
+                // Series use provider-certified TMDb and IMDb ratings of the show itself.
+                ScorePill {
+                    id: seriesTmdb
+                    provider: "TMDb"
+                    seriesRating: true
+                }
+                ScorePill {
+                    id: seriesImdb
+                    provider: "IMDb"
+                    seriesRating: true
+                }
                 // Jellyfin has no IMDb column: critics above audience, top left.
                 Column {
-                    visible: jellyfinCritics.visible || jellyfinScore.visible
+                    visible: jellyfinCritics.active || jellyfinScore.active
                     spacing: 3
                     ScorePill {
                         id: jellyfinCritics
@@ -276,22 +278,30 @@ Item {
             border.color: "#fff"
         }
     }
-    component ScorePill: Rectangle {
+    // Most posters use only two or three of the possible provider badges.
+    // Avoid constructing the unused rating's text, images and layout for
+    // every delegate (particularly the unrated Home shelves).
+    component ScorePill: Loader {
+        id: pill
         required property string provider
         property bool fallback: false
+        property bool seriesRating: false
         readonly property var rawScore: c.posterScores[provider]
-        visible: c.showPosterRatings && c.dataRow.type === "Movie" && c.hasScore(provider) && (!fallback || !posterRatings.plexScored)
-        color: "#ea101113"
-        radius: 5
-        width: badge.implicitWidth + 10
-        height: badge.height
-        ProviderRating {
-            id: badge
-            objectName: "posterScore"
-            anchors.centerIn: parent
-            compact: true
-            provider: parent.provider
-            score: c.cardScore(parent.provider)
+        active: c.showPosterRatings && c.dataRow.type === (seriesRating ? "Series" : "Movie") && c.hasScore(provider) && (!fallback || !posterRatings.plexScored)
+        visible: active
+        sourceComponent: Rectangle {
+            color: "#ea101113"
+            radius: 5
+            width: badge.implicitWidth + 10
+            height: badge.height
+            ProviderRating {
+                id: badge
+                objectName: "posterScore"
+                anchors.centerIn: parent
+                compact: true
+                provider: pill.provider
+                score: String(pill.rawScore ?? "")
+            }
         }
     }
     MouseArea {

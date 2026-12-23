@@ -114,6 +114,25 @@ class ArtworkCases(unittest.TestCase):
         with urlopen(url, timeout=4) as r:
             return r.read()
 
+    def test_episode_artwork_is_wide_primary_and_jellyfin_only(self):
+        r = self.relay()
+        self.assertEqual(self.fetch(r.url('episode', 'episode1', 'tag1')), PNG)
+        self.assertIn('/Items/episode1/Images/Primary?', self.h.calls[-1][0])
+        self.assertIn('maxWidth=960', self.h.calls[-1][0])
+        self.assertIn('tag=tag1', self.h.calls[-1][0])
+        self.assertEqual(self.fetch(r.url('episode', 'episode1', 'tag1')), PNG)
+        self.assertEqual(len(self.h.calls), 1)
+        self.assertEqual(self.fetch(r.url('poster', 'episode1', 'tag1')), PNG)
+        self.assertIn('maxWidth=380', self.h.calls[-1][0])
+        self.assertEqual(len(self.h.calls), 2)
+        self.assertEqual(self.fetch(r.url('episode', 'episode1', 'tag1')), PNG)
+        self.assertEqual(len(self.h.calls), 2)
+        p = self.relay(Plex(self.url, 'unique-user-name', self.sentinel))
+        with self.assertRaises(HTTPError) as e:
+            self.fetch(p.url('episode', 'episode1', 'tag1'))
+        self.assertEqual(e.exception.code, 404)
+        self.assertEqual(len(self.h.calls), 2)
+
     def test_tab_switch_concurrent_and_cold_process(self):
         r = self.relay()
         self.h.delay = 0.1

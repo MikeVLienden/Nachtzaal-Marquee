@@ -87,11 +87,37 @@ def main():
         key(Qt.Key_Return)
         assert not backend.calls
         assert api.property('activeFocus')
-        api.setProperty('text', 'fixture123')
-        assert api.property('displayText') != 'fixture123'
+        key(Qt.Key_Return)
+        board = item('tvFieldKeyboard')
+        assert board.property('visible')
+        assert not board.property('masked')
+        # Enter a lowercase, uppercase and a number via real D-pad events.
+        key(Qt.Key_Return)
+        assert board.property('draft') == 'q'
+        for _ in range(3):
+            key(Qt.Key_Down)
+        key(Qt.Key_Right)
+        key(Qt.Key_Return)
+        assert board.property('uppercase')
+        for _ in range(3):
+            key(Qt.Key_Up)
+        key(Qt.Key_Return)
+        assert board.property('draft')[1:].isupper()
+        # Cancel doesn't save even a partially typed key.
+        key(Qt.Key_Escape)
+        assert api.property('activeFocus') and not board.property('visible')
+        assert api.property('text') == '' and board.property('draft') == ''
+        key(Qt.Key_Select)
+        assert board.property('visible')
+        for char in 'FIXTURE123':
+            key(ord(char.upper()))
+        key(Qt.Key_Return)
+        assert api.property('activeFocus') and not board.property('visible')
+        assert api.property('text') == 'FIXTURE123', repr(api.property('text'))
+        assert api.property('displayText') == 'FIXTURE123'
         key(Qt.Key_Down)
         key(Qt.Key_Return)
-        assert backend.calls == [('omdb', 'fixture123')]
+        assert backend.calls == [('omdb', 'FIXTURE123')]
         assert not screen.property('visible')
         assert api.property('text') == ''
         # A stored key never comes back into the text field; saving blank retains it.

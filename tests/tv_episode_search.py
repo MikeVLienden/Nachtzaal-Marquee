@@ -341,6 +341,8 @@ if mode in ('all', 'next-control'):
     wait(lambda: v('shelves') and v('shelves')[0]['key'] == 'resume', 'continue-watching shelf')
     key(right)
     key(ok)
+    assert v('mode') == 'detail' and not v('playback')
+    key(ok)
     wait(lambda: v('playback') and p.position() > 50, 'resume last episode of first season')
     p.pause()
     hud = w.findChild(QObject, 'tvPlayer')
@@ -363,8 +365,12 @@ if mode in ('all', 'next-control'):
     assert not hud.property('canAdvance')
     key(back)
     key(back)
-    assert not v('playback') and v('mode') == 'home' and v('col') == 0
+    assert not v('playback') and v('mode') == 'detail'
+    key(back)
+    assert v('mode') == 'home' and v('col') == 0
     key(right)
+    key(ok)
+    assert v('mode') == 'detail' and not v('playback')
     key(ok)
     wait(lambda: v('playback') and p.position() > 20, 'movie in continue watching')
     p.pause()
@@ -372,14 +378,20 @@ if mode in ('all', 'next-control'):
     assert not hud.property('canAdvance') and modal() is None
     key(back)
     key(back)
+    key(back)
     # A reply for a closed episode must not leak into a later movie.
     b.nextDelay = 650
     key(K.Key_Left)
     key(ok)
+    assert v('mode') == 'detail' and not v('playback')
+    key(ok)
     wait(lambda: v('playback') and p.position() > 20, 'start another episode')
     key(back)
     key(back)
+    key(back)
     key(right)
+    key(ok)
+    assert v('mode') == 'detail' and not v('playback')
     key(ok)
     wait(lambda: v('playback') and p.position() > 20, 'start movie before old lookup returns')
     p.pause()
@@ -398,6 +410,8 @@ if mode in ('all', 'intro'):
     w.activateTab(0)
     wait(lambda: v('shelves') and v('shelves')[0]['key'] == 'resume', 'continue-watching intro')
     key(right)
+    key(ok)
+    assert v('mode') == 'detail' and not v('playback')
     key(ok)
     wait(lambda: v('playback') and p.position() > 25, 'start marked episode')
     p.pause()
@@ -428,7 +442,10 @@ if mode in ('all', 'intro'):
     tick()
     assert not hud.property('canSkipIntro')  # marker is beyond actual decoded duration
     w.stopPlay()
+    key(back)
     key(right)
+    key(ok)
+    assert v('mode') == 'detail' and not v('playback')
     key(ok)
     wait(lambda: v('playback') and p.position() > 25, 'play unmarked title')
     p.pause()
@@ -446,6 +463,8 @@ if mode in ('all', 'shelf'):
     wait(lambda: v('shelves') and v('shelves')[0]['items'][0]['id'] == 'e3', 'resume shelf')
     if v('zone') == 'header':
         key(right)
+    key(ok)
+    assert v('mode') == 'detail' and not v('playback')
     key(ok)
     hud = w.findChild(QQuickItem, 'tvPlayer')
     wait(lambda: v('playback') and b.played[-1] == 'e3' and v('started'), 'play E3')

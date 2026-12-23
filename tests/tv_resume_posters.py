@@ -160,6 +160,9 @@ with tempfile.TemporaryDirectory() as work:
     w.setProperty('col', 0)
     QTest.keyClick(w, Qt.Key_Return)
     QTest.qWait(80)
+    assert w.property('mode') == 'detail' and not hasattr(b, 'opened')
+    QTest.keyClick(w, Qt.Key_Return)
+    QTest.qWait(80)
     assert b.opened[0] == 'p_44', b.opened
     assert not [x for x in errors if 'missing.png' not in x], errors
     b.catalogs.clear()
