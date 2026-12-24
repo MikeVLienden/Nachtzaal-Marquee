@@ -16,6 +16,7 @@ Item {
         visible: strip.showBadges && strip.badges.length > 0
         spacing: 10
         Text {
+            objectName: "qualityBadgeHeading"
             anchors.verticalCenter: parent.verticalCenter
             text: qsTranslate("Nachtzaal", "Beeldkwaliteit:")
             textFormat: Text.PlainText

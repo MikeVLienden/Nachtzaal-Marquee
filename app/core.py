@@ -9,6 +9,7 @@ from .version import APP_NAME, APP_VERSION, DEVICE_NAME
 from .cast_portrait import cast_source, circular_png
 from base64 import b64decode
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from . import beta_log
 
 TICKS = 10_000_000
 _MISSING_PORTRAIT = b64decode(
@@ -106,9 +107,12 @@ class Client:
         if data is not None:
             h['Content-Type'] = 'application/json'
         h.update(headers or {})
-        return self.open(
+        return beta_log.open_request(
+            self.open,
             rq.Request(url, method=method, headers=h, data=json.dumps(data).encode() if data is not None else None),
             timeout=timeout,
+            provider=self.art_provider,
+            path=path,
         )
 
     def json(self, *a, **k):
@@ -204,12 +208,48 @@ def quoteid(s):
     return s
 
 
+def artwork_asset_path(path):
+    return (
+        isinstance(path, str)
+        and bool(re.fullmatch(r'/library/metadata/[A-Za-z0-9_-]+/(?:thumb|art|banner)(?:/[A-Za-z0-9_.-]+)?', path))
+        and '..' not in path.split('/')
+    )
+
+
+def aggregate_count(value):
+    if isinstance(value, str) and re.fullmatch(r'[0-9]{1,10}', value):
+        value = int(value)
+    return value if type(value) is int and 0 <= value <= 2147483647 else None
+
+
+def jellyfin_played(item):
+    data = item.get('UserData') or {}
+    if not isinstance(data, dict):
+        return False
+    if item.get('Type') not in ('Series', 'Season'):
+        return bool(data.get('Played'))
+    if data.get('Played') is not True:
+        return False
+    for source in (data, item):
+        if source.get('UnplayedItemCount') is not None and aggregate_count(source['UnplayedItemCount']) != 0:
+            return False
+    # Series ChildCount counts seasons, not episodes.
+    for field in ('RecursiveItemCount', 'ChildCount'):
+        if item.get(field) is not None and not aggregate_count(item[field]):
+            return False
+    if data.get('PlayedPercentage') is not None:
+        percent = data['PlayedPercentage']
+        if type(percent) not in (int, float) or percent != 100:
+            return False
+    return True
+
+
 def rows(items):
     result = []
     for i in items:
         if not i.get('Id'):
             continue
-        d = i.get('UserData') or {}
+        d = i.get('UserData') if isinstance(i.get('UserData'), dict) else {}
         ticks = i.get('RunTimeTicks') or 0
         typ = i.get('Type', '')
         extra = ''
@@ -248,7 +288,7 @@ def rows(items):
                 overview=i.get('Overview', ''),
                 progress=min(1.0, (d.get('PlaybackPositionTicks') or 0) / ticks) if ticks else 0.0,
                 ticks=str(d.get('PlaybackPositionTicks') or 0),
-                played=bool(d.get('Played')),
+                played=jellyfin_played(i),
                 imgId=quoteid(poster_id),
                 backdropId=quoteid(back_id),
                 posterVersion=poster_ver,
@@ -301,9 +341,14 @@ class Relay:
                     return
                 kind, id = path[2:]
                 try:
-                    if kind in ('poster', 'backdrop'):
-                        path = '/Items/' + quoteid(id) + '/Images/' + ('Primary' if kind == 'poster' else 'Backdrop/0')
-                        par = {'maxWidth': 380 if kind == 'poster' else 1500, 'quality': 82}
+                    if kind in ('poster', 'backdrop', 'episode'):
+                        if kind == 'episode' and relay.client.art_provider != 'jellyfin':
+                            self.send_error(404)
+                            return
+                        path = (
+                            '/Items/' + quoteid(id) + '/Images/' + ('Backdrop/0' if kind == 'backdrop' else 'Primary')
+                        )
+                        par = {'maxWidth': {'poster': 380, 'episode': 960, 'backdrop': 1500}[kind], 'quality': 82}
                         version = ur.parse_qs(request_url.query).get('v', [''])[0]
                         if version and re.fullmatch(r'[A-Za-z0-9_-]{1,128}', version):
                             par['tag'] = version
@@ -345,7 +390,7 @@ class Relay:
                     if (
                         not head
                         and not self.headers.get('Range')
-                        and kind in ('poster', 'backdrop', 'asset', 'cast', 'castfull')
+                        and kind in ('poster', 'backdrop', 'episode', 'asset', 'cast', 'castfull')
                     ):
                         entry = relay.art.get(relay.client, relay.art_scope, path, par)
                         if kind == 'cast':
@@ -421,7 +466,7 @@ class Relay:
     def url(self, kind, id, version=''):
         suffix = (
             '?' + ur.urlencode({'v': version})
-            if kind in ('poster', 'backdrop')
+            if kind in ('poster', 'backdrop', 'episode')
             and isinstance(version, str)
             and re.fullmatch(r'[A-Za-z0-9_-]{1,128}', version)
             else ''
@@ -434,9 +479,7 @@ class Relay:
         # A part handle cannot be replayed as artwork. Only accept documented image routes
         # and never register arbitrary URLs, query strings, tokens, or container metadata.
         if kind == 'asset':
-            if not re.fullmatch(
-                r'/library/metadata/[A-Za-z0-9_-]+/(?:thumb|art|banner)(?:/[A-Za-z0-9_.-]+)?', path
-            ) or '..' in path.split('/'):
+            if not artwork_asset_path(path):
                 return ''
         elif kind in ('cast', 'castfull'):
             if self.client.art_provider != 'plex' or not cast_source(path):

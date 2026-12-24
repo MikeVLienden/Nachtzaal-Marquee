@@ -4,6 +4,7 @@ import json, time, urllib.request as rq, urllib.parse as ur
 from .core import Client, RejectRedirect
 from .i18n import UserMessage
 from .version import APP_NAME, APP_VERSION, DEVICE_NAME
+from . import beta_log
 
 PLEX_CONNECTION_ERRORS = {
     'denied': 'De Plex-server weigert toegang. Controleer of dit account toegang heeft tot de bibliotheek.',
@@ -49,7 +50,7 @@ def cloud(path, device, method='GET', token=None, params=None):
     url = 'https://plex.tv' + path + ('?' + ur.urlencode(params) if params else '')
     op = rq.build_opener(RejectRedirect())
     req = rq.Request(url, method=method, headers=h, data=b'' if method == 'POST' else None)
-    with op.open(req, timeout=12) as res:
+    with beta_log.open_request(op.open, req, timeout=12, provider='plex-cloud', path=path) as res:
         return json.loads(res.read(1_000_000))
 
 

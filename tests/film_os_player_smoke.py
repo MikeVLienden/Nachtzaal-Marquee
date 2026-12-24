@@ -17,7 +17,7 @@ from PySide6.QtNetwork import QLocalSocket
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtTest import QTest
 
-from app.film_os_player import FilmOSPlayer, relay_url
+from app.film_os_player import FilmOSPlayer, native_dolby_vision_available, relay_url
 from app.main import Backend
 from app import main as backend_code
 
@@ -133,6 +133,16 @@ with tempfile.TemporaryDirectory() as work:
     assert qml.rootObjects()
     window = qml.rootObjects()[0]
     assert window.property('externalPlayback')
+    assert not backend.native_dolby_vision
+    with patch('app.film_os_player.Path.is_file', return_value=True):
+        with patch('app.film_os_player._hades_presentation', return_value=True):
+            assert native_dolby_vision_available(True, player)
+            assert not native_dolby_vision_available(False, player)
+            assert not native_dolby_vision_available(True, None)
+        with patch('app.film_os_player._hades_presentation', return_value=False):
+            assert not native_dolby_vision_available(True, player)
+    with patch('app.film_os_player.Path.is_file', return_value=False):
+        assert not native_dolby_vision_available(True, player)
     received = wire.out
 
     def wait(check, why, timeout=3):
@@ -209,12 +219,17 @@ with tempfile.TemporaryDirectory() as work:
         route='part',
         item=SimpleNamespace(type='episode', duration=120000),
         version_id='version',
-        video=SimpleNamespace(label=lambda _: 'fixture'),
+        video=SimpleNamespace(label=lambda _, **kwargs: 'fixture'),
     )
 
+    backend.native_dolby_vision = True
+
+    resume_offset = 0
+
     def resolve_in_provider(_catalogs, source, item, *args, **kwargs):
+        assert kwargs['native_dolby_vision'] is True
         if (source, item) == ('jellyfin', 'first'):
-            return choice, 'First', 0
+            return choice, 'First', resume_offset
         assert source == 'plex' and item in ('previous', 'second'), (source, item)
         return SimpleNamespace(**(vars(choice) | {'id': item})), item.title(), 0
 
@@ -293,6 +308,49 @@ with tempfile.TemporaryDirectory() as work:
         window.stopPlay()
         window.pop()
         assert window.property('pos') == 0
+
+        # Home Continue Watching opens details now. Verify the same fake Hades
+        # transport receives the saved position only after choosing Resume,
+        # and a cross-provider next episode keeps Back routed to the original
+        # Home card rather than treating Home as a season list.
+        for known_copy in (False, True):
+            home_episode = dict(j_row, progress=0.2)
+            window.setProperty('trail', [])
+            window.setProperty('mode', 'home')
+            window.setProperty('zone', 'content')
+            window.setProperty('group', '')
+            window.setProperty('listing', [])
+            window.setProperty('shelf', 0)
+            window.setProperty('col', 1)
+            shelves = [dict(key='resume', title='Verder kijken', items=[j_prev, home_episode])]
+            if known_copy:
+                shelves.append(dict(key='recent', title='Recent', items=[j_next]))
+            window.setProperty('shelves', shelves)
+            QTest.keyClick(window, Qt.Key_Return)
+            assert window.property('mode') == 'detail' and not window.property('playerLoading')
+            assert variant('detail')['id'] == 'j_first' and variant('detail')['progress'] == 0.2
+            resume_offset = 24000
+            QTest.keyClick(window, Qt.Key_Return)
+            wait(
+                lambda: window.property('started') and player.position == 24000,
+                'Home details did not resume saved position',
+            )
+            wait(lambda: variant('nextEpisode').get('id') == 'p_second', 'Home Next used the browse provider')
+            window.skipEpisode(1)
+            wait(
+                lambda: window.property('started') and window.property('resolvedPlaybackId') == 'p_second',
+                'Home episode Next did not start',
+            )
+            expected = j_next if known_copy else p_next
+            assert variant('detail')['id'] == expected['id']
+            assert variant('playingRow')['id'] == expected['id']
+            assert variant('detail').get('copies', []) == expected.get('copies', [])
+            assert window.property('resolvedPlaybackId') == 'p_second'
+            window.stopPlay()
+            assert window.property('mode') == 'detail' and variant('detail')['id'] == expected['id']
+            QTest.keyClick(window, Qt.Key_Escape)
+            assert window.property('mode') == 'home' and window.property('shelf') == 0 and window.property('col') == 1
+            assert variant('shelves')[0]['items'][1]['id'] == 'j_first'
     backend.close()
     player.shutdown()
     qml.deleteLater()

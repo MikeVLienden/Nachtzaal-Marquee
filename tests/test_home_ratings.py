@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory() as work:
             ]
         },
     )
-    expected = [('IMDb', '6.8'), ('RT critici', '86%'), ('RT publiek', '72%'), ('TMDb', '69%')]
+    expected = [('IMDb', '68%'), ('RT critici', '86%'), ('RT publiek', '72%'), ('TMDb', '69%')]
 
     class Demo(Backend):
         @Slot()
@@ -84,7 +84,7 @@ with tempfile.TemporaryDirectory() as work:
 
     def badges():
         return [
-            (x.property('provider'), x.property('score'))
+            (x.property('provider'), x.property('displayScore'))
             for x in walk(named('homeRatings'))
             if x.objectName() == 'homeRating' and x.isVisible()
         ]
@@ -103,11 +103,30 @@ with tempfile.TemporaryDirectory() as work:
         assert not badges(), badges()
         QTest.keyClick(w, Qt.Key_Right)
         QTest.qWait(550)
-        assert badges() == [('Community', '7.5')], badges()
+        assert badges() == [('Community', '75%')], badges()
         QTest.keyClick(w, Qt.Key_Left)
         QTest.keyClick(w, Qt.Key_Left)
         QTest.qWait(550)
         assert badges() == expected, badges()
+        w.setProperty('mode', 'detail')
+        w.setProperty('detail', a)
+        QTest.qWait(550)
+        detail_badges = [
+            (x.property('provider'), x.property('displayScore'))
+            for x in walk(named('detailRatings'))
+            if x.objectName() == 'detailRating' and x.isVisible()
+        ]
+        assert detail_badges == expected, detail_badges
+        assert (
+            next(
+                x
+                for x in walk(named('detailRatings'))
+                if x.objectName() == 'detailRating' and x.property('provider') == 'IMDb'
+            ).property('score')
+            == '6.8'
+        )
+        w.activateTab(0)
+        QTest.qWait(450)
         assert not named('homeRanking').isVisible()
         backend.homeLoaded.emit([dict(key='top', title='Best beoordeeld', items=[a, c])])
         w.setProperty('zone', 'content')
@@ -128,9 +147,15 @@ with tempfile.TemporaryDirectory() as work:
         assert named('libraryRanking').isVisible()
         assert '95% · Jellyfin' in named('libraryRanking').property('text')
         w.setProperty('group', 'series')
-        w.setProperty('listing', [dict(a, type='Series')])
+        w.setProperty('listing', [dict(a, type='Series', scores={'IMDb': '7.6', 'TMDb': '81%', 'RT critici': '84%'})])
         QTest.qWait(100)
         assert named('libraryRanking').isVisible()
+        series_badges = [
+            (x.property('provider'), x.property('displayScore'))
+            for x in walk(named('libraryViewport'))
+            if x.objectName() == 'posterScore' and x.isVisible()
+        ]
+        assert series_badges == [('TMDb', '81%'), ('IMDb', '76%')], series_badges
         w.setProperty('sortMode', 0)
         QTest.qWait(100)
         assert not named('libraryRanking').isVisible()

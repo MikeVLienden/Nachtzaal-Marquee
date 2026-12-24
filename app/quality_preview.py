@@ -5,8 +5,8 @@ import threading
 import time
 from collections import OrderedDict
 
-from .core import quoteid
-from .plex import plex_ratings
+from .core import jellyfin_played, quoteid
+from .plex import plex_complete, plex_ratings
 from .cast_portrait import cast_cdn_url
 from .subtitle_choice import choices as subtitle_choices
 from .quality import identity, matches, same_video, media_video, number, truth
@@ -26,6 +26,9 @@ AUDIO = {
     'alac': 'ALAC',
     'vorbis': 'Vorbis',
 }
+# FFprobe names the High Resolution Audio profile "DTS-HD HRA". Providers
+# can spell it out or use the shorter DTS-HD HR form.
+DTS_HD_HR = re.compile(r'\bdts[ -]+hd\s+hra?\b|\bhigh resolution(?: audio)?\b')
 VIDEO = {'h264': 'H.264', 'avc': 'H.264', 'h265': 'HEVC', 'hevc': 'HEVC', 'av1': 'AV1', 'vp9': 'VP9'}
 
 
@@ -35,7 +38,7 @@ def audio_label(codec, layout, channels, profile):
     label = AUDIO.get(codec, 'PCM' if codec.startswith('pcm_') else '')
     if codec in ('dts', 'dca') and ('master audio' in profile or 'dts-hd ma' in profile or profile == 'ma'):
         label = 'DTS-HD MA'
-    elif codec in ('dts', 'dca') and 'high resolution' in profile:
+    elif codec in ('dts', 'dca') and DTS_HD_HR.search(profile):
         label = 'DTS-HD HR'
     if 'atmos' in profile:
         label = (label + ' Atmos').strip()
@@ -76,7 +79,9 @@ def _preview_audio(provider, stream):
             rank, label = 105, 'DTS-X'
         elif 'master audio' in hint or 'dts-hd ma' in hint or hint.startswith('ma '):
             rank, label = 90, 'DTS-HD MA'
-        elif 'high resolution' in hint or 'dts-hd' in hint or codec in ('dtshd', 'dts-hd'):
+        elif DTS_HD_HR.search(hint):
+            rank, label = 73, 'DTS-HD HR'
+        elif 'dts-hd' in hint or codec in ('dtshd', 'dts-hd'):
             rank, label = 73, 'DTS-HD'
         else:
             rank, label = 48, 'DTS'
@@ -345,6 +350,10 @@ def detail_facts(provider, item):
             if plex and isinstance(r.get('extendedDisplayTitle'), str) and r['extendedDisplayTitle'].strip():
                 field = {'Video': 'video', 'Audio': 'audio', 'Subtitle': 'subtitles'}[kind]
                 fmt[field] = clean(r['extendedDisplayTitle'], 110)
+    if plex:
+        watched = plex_complete(item) if item.get('type') in ('show', 'season') else bool(number(item.get('viewCount')))
+    else:
+        watched = jellyfin_played(item)
     reviews = []
     if plex:
         for r in entries('Review')[:6]:
@@ -360,7 +369,7 @@ def detail_facts(provider, item):
         streams=fmt,
         reviews=reviews,
         subtitleChoices=subtitle_options,
-        watched=bool(number(item.get('viewCount'))) if plex else bool((item.get('UserData') or {}).get('Played')),
+        watched=watched,
     )
 
 

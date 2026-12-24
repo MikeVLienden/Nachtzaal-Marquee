@@ -172,6 +172,8 @@ with tempfile.TemporaryDirectory() as work:
         for _ in range(3):
             key(Qt.Key_Down)
         assert button('jellyfinLogin').hasActiveFocus()
+        key(Qt.Key_Down)
+        assert button('jellyfinLogin').hasActiveFocus()
         key(Qt.Key_Right)
         assert button('jellyfinQuickConnect').hasActiveFocus()
         key(Qt.Key_Right)
@@ -183,7 +185,6 @@ with tempfile.TemporaryDirectory() as work:
         assert w.property('mode') == 'login' and button('jellyfinQuickConnect').hasActiveFocus()
         key(Qt.Key_Escape)
         assert w.property('zone') == 'settingsRows' and w.property('pos') == 0
-        key(Qt.Key_Down)
         key(Qt.Key_Down)
         assert w.property('pos') == 1
         key(Qt.Key_Return)
@@ -227,6 +228,8 @@ with tempfile.TemporaryDirectory() as work:
         for _ in range(2):
             key(Qt.Key_Down)
         assert button('plexLogin').hasActiveFocus()
+        key(Qt.Key_Down)
+        assert button('plexLogin').hasActiveFocus()
         key(Qt.Key_Right)
         assert button('plexPairWithCode').hasActiveFocus()
         key(Qt.Key_Right)
@@ -243,6 +246,8 @@ with tempfile.TemporaryDirectory() as work:
             tick()
             assert_server_rows(False)
             key(Qt.Key_Down)
+            assert w.property('pos') == 2  # SMB is available even with one account
+            key(Qt.Key_Up)
             assert w.property('pos') == 1
             w.settingsAction(2)
             tick()
@@ -274,7 +279,19 @@ with tempfile.TemporaryDirectory() as work:
         assert_server_rows(False)
         key(Qt.Key_Return)
         assert w.property('mode') == 'plexlogin'
-        click(button('plexSignOut'))
+        for _ in range(2):
+            key(Qt.Key_Down)
+        for action in ('plexLogin', 'plexPairWithCode', 'plexBack'):
+            if action != 'plexLogin':
+                key(Qt.Key_Up)
+                assert button('plexBack').hasActiveFocus()
+                if action == 'plexPairWithCode':
+                    key(Qt.Key_Left)
+            assert button(action).hasActiveFocus()
+            key(Qt.Key_Down)
+            assert button('plexSignOut').hasActiveFocus()
+            assert not visible('providerLogoutDialog')
+        key(Qt.Key_Return)
         assert visible('providerLogoutDialog')
         key(Qt.Key_Escape)
         assert button('plexSignOut').hasActiveFocus()
@@ -285,7 +302,19 @@ with tempfile.TemporaryDirectory() as work:
         key(Qt.Key_Up)
         key(Qt.Key_Return)
         assert w.property('mode') == 'login'
-        click(button('jellyfinSignOut'))
+        for _ in range(3):
+            key(Qt.Key_Down)
+        for action in ('jellyfinLogin', 'jellyfinQuickConnect', 'jellyfinBack'):
+            if action != 'jellyfinLogin':
+                key(Qt.Key_Up)
+                assert button('jellyfinBack').hasActiveFocus()
+                if action == 'jellyfinQuickConnect':
+                    key(Qt.Key_Left)
+            assert button(action).hasActiveFocus()
+            key(Qt.Key_Down)
+            assert button('jellyfinSignOut').hasActiveFocus()
+            assert not visible('providerLogoutDialog')
+        key(Qt.Key_Return)
         assert visible('providerLogoutDialog')
         key(Qt.Key_Escape)
         assert button('jellyfinSignOut').hasActiveFocus()

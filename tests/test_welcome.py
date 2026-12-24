@@ -27,6 +27,8 @@ with tempfile.TemporaryDirectory() as work:
     b = TestBackend(allow_display=False)
     b.pin_calls = 0
     e = QQmlApplicationEngine()
+    assert b.interfaceLanguage == 'en'
+    e.setUiLanguage(b.interfaceLanguage)
     for k, v in [('hub', b), ('windowed', True), ('filmOSPlayer', None)]:
         e.rootContext().setContextProperty(k, v)
     errors = []
@@ -62,6 +64,32 @@ with tempfile.TemporaryDirectory() as work:
             return next(x for x in walk(w.contentItem()) if x.objectName() == name and x.isVisible())
 
         w.resize(1280, 720)
+        tick()
+
+        def visible_labels():
+            return {
+                x.property('text')
+                for x in walk(w.contentItem())
+                if x.isVisible() and x.metaObject().indexOfProperty('text') >= 0
+            }
+
+        assert 'Your movies and TV shows in one place.' in visible_labels()
+        for tab, label in ((1, 'Movies'), (2, 'TV Shows')):
+            w.activateTab(tab)
+            tick()
+            assert label in visible_labels(), (tab, visible_labels())
+        b.setInterfaceLanguage('nl')
+        e.setUiLanguage('nl')
+        w.activateTab(0)
+        tick()
+        assert 'Je films en series op \u00e9\u00e9n plek.' in visible_labels()
+        for tab, label in ((1, 'Films'), (2, 'Series')):
+            w.activateTab(tab)
+            tick()
+            assert label in visible_labels()
+        b.setInterfaceLanguage('en')
+        e.setUiLanguage('en')
+        w.activateTab(0)
         tick()
         backdrop = next(x for x in walk(w.contentItem()) if x.objectName() == 'welcomeBackdrop')
         assert backdrop.isVisible() and backdrop.implicitWidth() > 0

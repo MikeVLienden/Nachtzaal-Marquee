@@ -12,6 +12,8 @@ class TestWatchStatus(unittest.TestCase):
         calls = []
         marked = False
         ignore = False
+        kind = 'movie'
+        viewed = 0
 
         class Origin(BaseHTTPRequestHandler):
             def log_message(self, *a):
@@ -44,10 +46,12 @@ class TestWatchStatus(unittest.TestCase):
                             Metadata=[
                                 dict(
                                     ratingKey='12',
-                                    type='movie',
+                                    type=kind,
                                     title='Synthetic',
                                     duration=8000,
-                                    viewCount=int(marked),
+                                    viewCount=int(marked) if kind == 'movie' else 1,
+                                    leafCount=3,
+                                    viewedLeafCount=viewed,
                                 )
                             ]
                         )
@@ -72,6 +76,15 @@ class TestWatchStatus(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     p.set_watched('12,13', True)
                 self.assertEqual([x[0] for x in calls], ['/:/scrobble', '/:/unscrobble', '/:/scrobble'])
+                for kind in ('show', 'season'):
+                    viewed = 2
+                    with self.assertRaisesRegex(OSError, 'did not confirm'):
+                        p.set_watched('12', True)
+                    self.assertFalse(p.set_watched('12', False)['played'])
+                    viewed = 3
+                    self.assertTrue(p.set_watched('12', True)['played'])
+                    with self.assertRaisesRegex(OSError, 'did not confirm'):
+                        p.set_watched('12', False)
             finally:
                 origin.shutdown()
                 worker.join(timeout=3)

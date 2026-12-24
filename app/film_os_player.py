@@ -25,6 +25,8 @@ from PySide6.QtCore import (
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtNetwork import QLocalSocket
 
+from . import beta_log
+
 MAX_MESSAGE = 16_384
 PLAYER_START_MS = 16_000
 # The Hades bridge can take 38 seconds and then needs time to release the VT
@@ -95,6 +97,18 @@ def _hades_presentation():
         return False
 
 
+def native_dolby_vision_available(standalone_image, player):
+    # Reuse the existing presentation decision (including explicit mpv boot
+    # override) and require the deployed Hades launcher and Kodi executable.
+    return bool(
+        standalone_image
+        and player is not None
+        and player.hadesPresentation
+        and Path('/opt/nachtzaal/bin/nachtzaal-kodi-session').is_file()
+        and Path('/usr/lib/kodi/kodi.bin').is_file()
+    )
+
+
 class FilmOSPlayer(QObject):
     sourceChanged = Signal()
     positionChanged = Signal()
@@ -114,12 +128,15 @@ class FilmOSPlayer(QObject):
     ownsSeparateWindow = Property(bool, lambda self: True, constant=True)
     hadesPresentation = Property(bool, lambda self: _hades_presentation(), constant=True)
 
-    def __init__(self, path, parent=None, *, transport=None):
+    def __init__(self, path, parent=None, *, transport=None, standalone_image=False):
         super().__init__(parent)
+        self.native_dolby_vision = native_dolby_vision_available(standalone_image, self)
+        self.beta_mode = 'hades' if self.native_dolby_vision else 'film-os'
         if not Path(path).is_absolute():
             raise ValueError('De Film-OS-spelersocket moet een absoluut pad hebben.')
         self._path = path
         self._source = QUrl()
+        self._startup_subtitle_policy = 'manual'
         self._generation = 0
         self._pending = []
         self._buf = bytearray()
@@ -137,7 +154,7 @@ class FilmOSPlayer(QObject):
         self._audio_probe = None
         self._wire = transport if transport is not None else QLocalSocket(self)
         self._wire.setReadBufferSize(MAX_MESSAGE * 2)
-        self._wire.connected.connect(self._flush)
+        self._wire.connected.connect(self._on_connected)
         self._wire.readyRead.connect(self._read)
         self._wire.errorOccurred.connect(lambda _: self._lost())
         self._wire.disconnected.connect(self._lost)
@@ -331,8 +348,16 @@ class FilmOSPlayer(QObject):
     def source(self):
         return QUrl(self._source)
 
+    @Slot(str)
+    def setStartupSubtitlePolicy(self, policy):
+        self._startup_subtitle_policy = (
+            policy if policy in ('manual', 'off', 'english', 'english_sdh', 'dutch') else 'manual'
+        )
+
     @source.setter
     def source(self, url):
+        policy = self._startup_subtitle_policy
+        self._startup_subtitle_policy = 'manual'
         url = QUrl(url)
         if url == self._source:
             return
@@ -353,13 +378,16 @@ class FilmOSPlayer(QObject):
         self._set('mediaStatus', STATUS.NoMedia.value if url.isEmpty() else STATUS.LoadingMedia.value)
         self.tracksChanged.emit()
         if url.isEmpty():
+            if beta_log.enabled():
+                beta_log.emit('player.connection', mode=self.beta_mode, state='disconnected')
             self._deadline.stop()
             self._buf.clear()
             # Closing the connection instructs the player to release its output lease.
             self._wire.disconnectFromServer()
             return
         self._deadline.start(HADES_START_MS if self.hadesPresentation else PLAYER_START_MS)
-        self._send('open', url=url.toString(QUrl.ComponentFormattingOption.FullyEncoded))
+        options = {'subtitle_policy': policy} if self.hadesPresentation and policy != 'manual' else {}
+        self._send('open', url=url.toString(QUrl.ComponentFormattingOption.FullyEncoded), **options)
 
     @Property(int, notify=activeAudioTrackChanged)
     def activeAudioTrack(self):
@@ -405,11 +433,18 @@ class FilmOSPlayer(QObject):
         if len(self._pending) >= 16:
             self._lost()
             return
+        if beta_log.enabled():
+            beta_log.emit('player.command', mode=self.beta_mode, action=op)
         self._pending.append({'version': 1, 'session': self._generation, 'op': op, **args})
         if self._wire.state() == QLocalSocket.LocalSocketState.UnconnectedState:
             self._wire.connectToServer(self._path)
         if self._wire.state() == QLocalSocket.LocalSocketState.ConnectedState:
             self._flush()
+
+    def _on_connected(self):
+        if beta_log.enabled():
+            beta_log.emit('player.connection', mode=self.beta_mode, state='connected')
+        self._flush()
 
     def _flush(self):
         for msg in self._pending:
@@ -421,6 +456,8 @@ class FilmOSPlayer(QObject):
         if self._source.isEmpty() or self._tearing_down:
             return
         self._tearing_down = True
+        if beta_log.enabled():
+            beta_log.emit('player.connection', mode=self.beta_mode, state='failed')
         self._deadline.stop()
         self._pending.clear()
         self._buf.clear()
@@ -480,6 +517,12 @@ class FilmOSPlayer(QObject):
                 if getattr(self, key) != clean:
                     setattr(self, key, clean)
                     self.tracksChanged.emit()
+        state, status = msg.get('state'), msg.get('status')
+        if beta_log.enabled() and (
+            (state in STATES and STATES[state] != self._playbackState)
+            or (status in STATUSES and STATUSES[status] != self._mediaStatus)
+        ):
+            beta_log.emit('player.state', mode=self.beta_mode, state=state, status=status)
         if msg.get('state') in STATES:
             self._set('playbackState', STATES[msg['state']])
         if msg.get('status') in STATUSES:

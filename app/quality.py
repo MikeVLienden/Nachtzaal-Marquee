@@ -1,4 +1,4 @@
-"""Choose an original, directly playable version for the Beelink's 4K HDR10 output.
+"""Choose an original, directly playable version for Nachtzaal.
 
 Identity and video quality are separate: only a verified copy may compete.
 No scoring rule invents HDR, assumes a larger file has a better encode, or
@@ -161,19 +161,24 @@ class Video:
     bitrate: int
     hdr: str = ''
     dv_only: bool = False
+    dolby_vision: bool = False
+    dv_profile: int = 0
 
-    def usable(self):
+    def usable(self, *, native_dolby_vision=False):
         # Keep support for older servers that omit codec metadata. When the
         # server does name a codec, never select one outside the direct-play set.
         codec = video_codec(self.codec)
         return (
-            not self.dv_only
+            # Native Hades can attempt the original Dolby Vision bitstream.
+            # Keep the old base-layer requirement for Qt, software HDR preview
+            # and the optional mpv route; never promote an unknown DV codec.
+            (not self.dv_only or (native_dolby_vision and codec in ('hevc', 'av1')))
             and self.width <= MAX_WIDTH
             and self.height <= MAX_HEIGHT
             and (not codec or codec in DIRECT_CODECS)
         )
 
-    def rank(self):
+    def rank(self, *, native_dolby_vision=False):
         pixels = self.width * self.height
         # 3840x1600 and 1920x800 are wide 4K and 1080p respectively, not lower resolution tiers.
         res = (
@@ -188,21 +193,24 @@ class Video:
             )
         )
         codec = video_codec(self.codec)
+        # Native Hades understands dynamic metadata. Do not automatically
+        # promote experimental P4 or unclassified DV-only sources over HDR10.
+        hdr_rank = {'HDR10+': 3, 'HDR10': 3, 'HLG': 2}.get(self.hdr, 0)
+        if native_dolby_vision:
+            if (self.dolby_vision or self.dv_only) and (not self.dv_only or self.dv_profile in (5, 10)):
+                hdr_rank = 5
+            elif self.hdr == 'HDR10+':
+                hdr_rank = 4
         # Bitrate is only a final tie-break for the same codec, not a way to compare codecs.
-        return (
-            res,
-            int(codec in DIRECT_CODECS),
-            {'HDR10+': 3, 'HDR10': 3, 'HLG': 2}.get(self.hdr, 0),
-            pixels,
-            self.depth,
-        )
+        return (res, int(codec in DIRECT_CODECS), hdr_rank, pixels, self.depth)
 
-    def label(self, provider):
+    def label(self, provider, *, native_dolby_vision=False):
         name = 'Plex' if provider == 'plex' else 'Jellyfin'
         if not (self.width and self.height):
             return name + ' · Origineel'
         size = '4K' if self.width >= 3600 or self.height >= 2000 else f'{self.height}p'
-        bits = [name, size, self.hdr]
+        hdr = 'Dolby Vision' if native_dolby_vision and (self.dolby_vision or self.dv_only) else self.hdr
+        bits = [name, size, hdr]
         if self.depth:
             bits.append(f'{self.depth}-bit')
         if self.bitrate:
@@ -216,13 +224,20 @@ def media_video(provider, media, streams):
         transfer = str(s.get('colorTrc') or '').casefold()
         dv = truth(s.get('DOVIPresent'))
         compat = number(s.get('DOVIBLCompatID', s.get('DOVIBLCompatId')))
-        profile = number(s.get('DOVIProfile'))
+        profile = integer(s.get('DOVIProfile'), s.get('DvProfile'))
         # Profiles 7 and HDR10-compatible 8.1 have an HDR10 fallback layer; profile 5 does not.
         hdr10_bl = dv and ((profile == 7 and truth(s.get('DOVIBLPresent'))) or (profile == 8 and compat == 1))
         hlg_bl = dv and profile == 8 and compat == 4
+        dynamic_range = str(s.get('videoDynamicRange') or '').casefold()
+        hdr10plus = truth(s.get('HDR10PlusPresent', s.get('hdr10PlusPresent'))) or dynamic_range in (
+            'hdr10+',
+            'hdr10plus',
+        )
         hdr = (
             'HLG'
             if hlg_bl or transfer in ('arib-std-b67', 'hlg')
+            else 'HDR10+'
+            if hdr10plus
             else ('HDR10' if hdr10_bl or transfer == 'smpte2084' else '')
         )
         if not hdr and transfer in ('bt709', 'bt470m', 'bt470bg', 'smpte170m', 'gamma22', 'gamma28', 'srgb'):
@@ -239,13 +254,16 @@ def media_video(provider, media, streams):
             1000 * integer(s.get('bitrate'), media.get('bitrate')),
             hdr,
             dv and not (hdr10_bl or hlg_bl),
+            dv,
+            profile,
         )
     s = next(
         (r for r in streams if r.get('Type') == 'Video' and not r.get('IsExternal') and not r.get('IsAttachedPic')), {}
     )
     vr = re.sub(r'[^a-z0-9]', '', str(s.get('VideoRangeType') or '').casefold())
     track = str(s.get('ColorTransfer') or '').casefold()
-    dv = vr.startswith('dovi') or truth(s.get('IsDolbyVision'))
+    dv = vr.startswith(('dovi', 'dolbyvision')) or truth(s.get('IsDolbyVision'))
+    profile = integer(s.get('DvProfile'), s.get('DOVIProfile'), s.get('DolbyVisionProfile'))
     hdr10_bl = 'hdr10' in vr and dv
     hlg_bl = 'hlg' in vr and dv
     sdr_bl = vr.endswith('sdr') and dv
@@ -270,6 +288,8 @@ def media_video(provider, media, streams):
         integer(s.get('BitRate'), media.get('Bitrate')),
         hdr,
         dv and not (hdr10_bl or hlg_bl or sdr_bl),
+        dv,
+        profile,
     )
 
 
@@ -285,16 +305,18 @@ class Choice:
     version_id: str = ''
 
 
-def choose(choices, prefer, *, preferred_source='auto'):
-    options = [c for c in choices if c.video.usable()]
+def choose(choices, prefer, *, preferred_source='auto', native_dolby_vision=False):
+    options = [c for c in choices if c.video.usable(native_dolby_vision=native_dolby_vision)]
     if not options:
+        if native_dolby_vision:
+            raise UserMessage('De originele videobron kon niet worden geopend.')
         raise UserMessage('Geen rechtstreeks afspeelbare versie tot 4K gevonden. Probeer een SDR- of HDR10-versie.')
     # Opt-in provider priority applies only to verified, directly playable copies.
     # A missing or unsuitable preferred copy never hides the other provider.
     if preferred_source in ('plex', 'jellyfin'):
         options = [c for c in options if c.provider == preferred_source] or options
-    best_rank = max(c.video.rank() for c in options)
-    tied = [c for c in options if c.video.rank() == best_rank]
+    best_rank = max(c.video.rank(native_dolby_vision=native_dolby_vision) for c in options)
+    tied = [c for c in options if c.video.rank(native_dolby_vision=native_dolby_vision) == best_rank]
     best_by_codec = {}
     # Different codecs get independent lanes instead of treating equal bits as equal quality.
     for c in tied:
@@ -414,7 +436,17 @@ def _other_episodes(cat, src, known_series, deadline):
     return out
 
 
-def resolve(catalogs, provider, rid, prefer, hints=(), *, original_only=False, preferred_source='auto'):
+def resolve(
+    catalogs,
+    provider,
+    rid,
+    prefer,
+    hints=(),
+    *,
+    original_only=False,
+    preferred_source='auto',
+    native_dolby_vision=False,
+):
     primary = catalogs[provider]
     item = _read(primary, rid)
     current = identity(provider, item)
@@ -426,7 +458,9 @@ def resolve(catalogs, provider, rid, prefer, hints=(), *, original_only=False, p
             raise UserMessage(
                 'Kies voor deze test een titel met precies één mediaversie. Er wordt niet automatisch een andere kopie afgespeeld.'
             )
-        if not versions[0].video.usable():
+        if not versions[0].video.usable(native_dolby_vision=native_dolby_vision):
+            if native_dolby_vision:
+                raise UserMessage('De originele videobron kon niet worden geopend.')
             raise UserMessage('Deze versie heeft geen ondersteunde SDR- of HDR10-basislaag.')
         return versions[0], current.title, current.position
     source_parent = {}
@@ -504,7 +538,7 @@ def resolve(catalogs, provider, rid, prefer, hints=(), *, original_only=False, p
 
     # If an optional server is slow, do not make a local original wait indefinitely.
     pending = {k: _background(from_catalog, k, cat) for k, cat in catalogs.items()}
-    playable = any(c.video.usable() for c in pending[provider].result()[0])
+    playable = any(c.video.usable(native_dolby_vision=native_dolby_vision) for c in pending[provider].result()[0])
     for kind, future in pending.items():
         # An explicitly preferred server, or the only one left, gets its full budget.
         if kind != provider:
@@ -517,7 +551,7 @@ def resolve(catalogs, provider, rid, prefer, hints=(), *, original_only=False, p
             raise err
         if err:
             raise UserMessage('De originele videobron kon niet worden geopend.')
-    choice = choose(choices, prefer, preferred_source=preferred_source)
+    choice = choose(choices, prefer, preferred_source=preferred_source, native_dolby_vision=native_dolby_vision)
     # Progress is written only against the actual selected source by the player. A bookmark
     # may move across copies only when duration has been checked and the actual copy is fresh.
     same = choice.provider == provider and choice.id == rid

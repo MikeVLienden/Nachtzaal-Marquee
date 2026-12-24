@@ -7,12 +7,15 @@ FocusScope {
     visible: false
     property string dialogTitle: ""
     property string explanation: ""
+    property string attribution: ""
     property string confirmLabel: "OK"
+    property string cancelLabel: qsTranslate("Nachtzaal", "Annuleren")
+    property bool keepOpenOnConfirm: false
     property string extraLabel: ""
     readonly property int choiceCount: extraLabel ? 3 : 2
     Accessible.role: Accessible.Dialog
     Accessible.name: dialogTitle
-    Accessible.description: explanation
+    Accessible.description: explanation + (attribution ? "\n\n" + attribution : "")
     property bool ignoreKeyRepeats: false
     property bool single: false
     property bool allowConfirm: true
@@ -28,7 +31,8 @@ FocusScope {
     function accept() {
         if (!allowConfirm)
             return
-        visible = false
+        if (!keepOpenOnConfirm)
+            visible = false
         accepted()
     }
     function reject() {
@@ -71,6 +75,7 @@ FocusScope {
         }
     }
     Rectangle {
+        objectName: "dialogPanel"
         anchors.centerIn: parent
         width: 820
         height: dialogCol.height + 80
@@ -89,6 +94,7 @@ FocusScope {
             spacing: 20
             Text {
                 textFormat: Text.PlainText
+                objectName: "dialogHeading"
                 text: sheet.dialogTitle
                 color: "#fff"
                 font.bold: true
@@ -98,6 +104,7 @@ FocusScope {
             }
             Text {
                 textFormat: Text.PlainText
+                objectName: "dialogExplanation"
                 text: sheet.explanation
                 color: "#d4d5dc"
                 font.pixelSize: 25
@@ -105,17 +112,42 @@ FocusScope {
                 wrapMode: Text.WordWrap
                 width: parent.width
             }
+            Rectangle {
+                objectName: "dialogAttribution"
+                visible: sheet.attribution.length > 0
+                width: parent.width
+                implicitHeight: credit.implicitHeight + 24
+                radius: 12
+                color: "#25262c"
+                border.color: "#3d3f47"
+                border.width: 1
+                Text {
+                    id: credit
+                    objectName: "dialogAttributionText"
+                    textFormat: Text.PlainText
+                    text: sheet.attribution
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: 14
+                    width: parent.width - 28
+                    wrapMode: Text.WordWrap
+                    color: "#bfc2c9"
+                    font.pixelSize: 18
+                }
+            }
             Row {
+                objectName: "dialogButtons"
                 topPadding: 10
                 spacing: 14
                 Chip {
                     visible: !sheet.single
-                    text: qsTranslate("Nachtzaal", "Annuleren")
+                    objectName: "dialogCancel"
+                    text: sheet.cancelLabel
                     chosen: sheet.choice === 0
                     focusPolicy: Qt.NoFocus
                     onClicked: sheet.reject()
                 }
                 Chip {
+                    objectName: "dialogConfirm"
                     enabled: sheet.allowConfirm
                     text: sheet.confirmLabel
                     chosen: sheet.single || sheet.choice === 1

@@ -55,6 +55,7 @@ def image_power_command():
 
 class FilmOSPower(QObject):
     message = Signal(str)
+    accepted = Signal()
 
     def __init__(self, parent=None, *, get_command=image_power_command, process_factory=QProcess):
         super().__init__(parent)
@@ -126,6 +127,7 @@ class FilmOSPower(QObject):
         elif success:
             self._submitted = True
             self.last_result = 'accepted'
+            self.accepted.emit()
             self.message.emit('Nachtzaal herstart.' if self._action == 'reboot' else self.tr('Nachtzaal sluit af.'))
         else:
             self.last_result = {2: 'missing', 3: 'denied', 5: 'uncertain'}.get(code, 'system')
