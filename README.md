@@ -5,6 +5,10 @@ Plex and Jellyfin libraries together and hands playback to the Nachtzaal player.
 The original Marquee Beelink work is credited to Tapvaro; existing source
 notices and credits are retained.
 
+Eligible independently owned Marquee code is licensed under
+[GPL-3.0-or-later](LICENSE), subject to the [license scope and distribution policy](docs/licensing.md).
+Existing upstream and contributor rights are preserved. See the [third-party license register](THIRD_PARTY_LICENSES.md) for outstanding release checks. See [corresponding source and release instructions](docs/source-distribution.md).
+
 - [Configuration backup and application updates](docs/beta2.md)
 - [Beta 6: native Dolby Vision and real-media regression](docs/beta6.md)
 - [USB images and flashing with Etcher](images/README.md)
